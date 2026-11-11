@@ -14,7 +14,6 @@ struct ModelLibraryView: View {
     @State private var showImportNotice = false
     @AppStorage("ggufImportNoticeAccepted") private var importNoticeAccepted = false
 
-    private let accent = Color(red: 0.04, green: 0.52, blue: 1.0)
     private let repoURL = URL(string: "https://github.com/fanyifan090409-dev/mobile-llm-engine")!
 
     private var ggufType: UTType { UTType(filenameExtension: "gguf") ?? .data }
@@ -28,18 +27,30 @@ struct ModelLibraryView: View {
     }
 
     var body: some View {
-        List {
-            Section {
+        ZStack {
+            AppCanvas()
+            List {
+                // 不用 Section：分段边界会在整宽画出细灰线，与卡片风格不搭
+                sectionHeader("已安装 · \(installed.count) 个")
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 2, trailing: 16))
+
                 ForEach(installed) { item in
                     row(item)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
                 }
-            } header: {
-                Text("已安装")
-            } footer: {
-                Text(storageFooter)
-            }
 
-            Section {
+                Text(storageFooter)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 4)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 14, trailing: 16))
+
                 Button {
                     if importNoticeAccepted {
                         importing = true
@@ -47,30 +58,93 @@ struct ModelLibraryView: View {
                         showImportNotice = true
                     }
                 } label: {
-                    Label("从文件导入 GGUF…", systemImage: "square.and.arrow.down")
+                    HStack(spacing: 12) {
+                        Image(systemName: "square.and.arrow.down")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(AppTheme.accent)
+                            .frame(width: 34, height: 34)
+                            .background(AppTheme.accent.opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("从文件导入 GGUF…")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("支持任意 GGUF，导入后可直接切换")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .panel(radius: 18, elevated: false)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .disabled(model.running || busyImport != nil)
-            } footer: {
-                Text("支持任意 GGUF 文件，导入后可直接切换。大文件（约 1–2 GB）需要几秒，导入期间请保持 App 在前台。\n\n本 App 仅提供本地推理环境，不提供模型下载、上传或分发服务。导入的 GGUF 由你自行获取，请确认拥有相应许可；模型文件只保存在本机。")
-            }
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
 
-            Section {
+                Text("大文件（约 1–2 GB）需要几秒，导入期间请保持 App 在前台。\n\n本 App 仅提供本地推理环境，不提供模型下载、上传或分发服务。导入的 GGUF 由你自行获取，请确认拥有相应许可；模型文件只保存在本机。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 4)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 16, trailing: 16))
+
+                sectionHeader("模型说明")
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 6, leading: 20, bottom: 2, trailing: 16))
+
                 Button {
                     openURL(repoURL)
                 } label: {
-                    HStack {
-                        Label("查看模型兼容说明（GitHub）", systemImage: "arrow.up.right")
+                    HStack(spacing: 12) {
+                        Image(systemName: "book")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(AppTheme.violet)
+                            .frame(width: 34, height: 34)
+                            .background(AppTheme.violet.opacity(0.12),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("模型兼容说明")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("1.7B / 0.6B 量化档说明（GitHub）")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Image(systemName: "arrow.up.right")
-                            .font(.caption)
+                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .panel(radius: 18, elevated: false)
+                    .contentShape(Rectangle())
                 }
-            } header: {
-                Text("模型说明")
-            } footer: {
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+
                 Text("App 内不下载模型。兼容的 1.7B / 0.6B 量化档说明见项目主页；模型需你自行从外部获取并遵守其许可。")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 4)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 16, trailing: 16))
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
         .navigationTitle("模型库")
         .navigationBarTitleDisplayMode(.inline)
@@ -102,6 +176,14 @@ struct ModelLibraryView: View {
         }
     }
 
+    private func sectionHeader(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .tracking(1.1)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+    }
+
     // MARK: 行
 
     private func row(_ item: DemoModel.InstalledModel) -> some View {
@@ -109,10 +191,10 @@ struct ModelLibraryView: View {
             switchTo(item)
         } label: {
             HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 6) {
                         Text(item.option.title)
-                            .font(.body.weight(.medium))
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.primary)
                         if item.isBundled { badge("内置") }
                         if !item.isCataloged { badge("导入") }
@@ -124,12 +206,22 @@ struct ModelLibraryView: View {
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.tertiary)
                 }
-                Spacer()
+                Spacer(minLength: 8)
                 if item.isCurrent {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(accent)
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(AppTheme.accent)
                 } else if switchingFile == item.option.file {
                     ProgressView()
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .panel(radius: 18, elevated: false)
+            .overlay {
+                if item.isCurrent {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .strokeBorder(AppTheme.accent.opacity(0.35), lineWidth: 1.2)
                 }
             }
             .contentShape(Rectangle())
@@ -232,8 +324,7 @@ struct ModelLibraryView: View {
             }
             .padding(24)
             .frame(maxWidth: 300)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .shadow(color: .black.opacity(0.12), radius: 20, y: 8)
+            .panel(radius: 22)
         }
     }
 }
@@ -245,7 +336,6 @@ struct AboutView: View {
     @Environment(\.openURL) private var openURL
 
     private let repoURL = URL(string: "https://github.com/fanyifan090409-dev/mobile-llm-engine")!
-    private let accent = Color(red: 0.04, green: 0.52, blue: 1.0)
 
     private var version: String {
         let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
@@ -258,76 +348,150 @@ struct AboutView: View {
     }
 
     var body: some View {
-        List {
-            Section {
-                VStack(spacing: 10) {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 30, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 64, height: 64)
-                        .background(
-                            LinearGradient(colors: [accent, Color(red: 0.25, green: 0.75, blue: 0.95)],
-                                           startPoint: .topLeading, endPoint: .bottomTrailing),
-                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text(appName)
-                        .font(.headline)
-                    Text("本地 Agent 实验室 · 离线运行")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+        ZStack {
+            AppCanvas()
+            List {
+                hero
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+
+                infoCard("当前运行") {
+                    infoRow("模型", model.modelShortLabel)
+                    SoftDivider()
+                    infoRow("上下文", "\(model.contextTokens / 1024)K")
+                    SoftDivider()
+                    infoRow("速度档位", DemoModel.speedTitle(model.speedTier))
+                    SoftDivider()
+                    infoRow("设备分", model.lastScore > 0
+                            ? "\(model.lastScore) · \(BenchmarkTier.of(model.lastScore).rawValue)"
+                            : "未跑分")
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
-            }
 
-            Section("当前运行") {
-                LabeledContent("模型", value: model.modelShortLabel)
-                LabeledContent("上下文", value: "\(model.contextTokens / 1024)K")
-                LabeledContent("速度档位", value: DemoModel.speedTitle(model.speedTier))
-                LabeledContent("设备分", value: model.lastScore > 0
-                               ? "\(model.lastScore) · \(BenchmarkTier.of(model.lastScore).rawValue)"
-                               : "未跑分")
-            }
+                infoCard("路线") {
+                    bullet("当前：单 Agent + 工具调用闭环（日历 / 提醒 / 翻译 / 问答 / 总结）。",
+                           icon: "checkmark.circle")
+                    bullet("下一步：本地 DIY 多 Agent 编排（规划，未上线）——自己拆任务、配角色、看内存代价。",
+                           icon: "square.stack.3d.up")
+                }
 
-            Section("路线") {
-                Label("当前：单 Agent + 工具调用闭环（日历 / 提醒 / 翻译 / 问答 / 总结）。", systemImage: "checkmark.circle")
-                Label("下一步：本地 DIY 多 Agent 编排（规划，未上线）——自己拆任务、配角色、看内存代价。", systemImage: "square.stack.3d.up")
-            }
-            .font(.footnote)
+                infoCard("应用信息") {
+                    infoRow("版本", version)
+                    SoftDivider()
+                    infoRow("系统", "iOS \(UIDevice.current.systemVersion)")
+                    SoftDivider()
+                    infoRow("推理引擎", "llama.cpp（钉版本）")
+                }
 
-            Section("应用信息") {
-                LabeledContent("版本", value: version)
-                LabeledContent("系统", value: "iOS \(UIDevice.current.systemVersion)")
-                LabeledContent("推理引擎", value: "llama.cpp（钉版本）")
-            }
+                infoCard("隐私") {
+                    bullet("所有推理都在本机完成，对话内容不上传到任何服务器。", icon: "lock.shield")
+                    bullet("应用不含统计、广告或崩溃上报 SDK，不收集使用数据。", icon: "hand.raised")
+                    bullet("对话、跑分和设置只保存在本机；删除 App 即全部清除。", icon: "iphone")
+                    bullet("App 仅提供本地推理环境，不提供模型下载、上传或分发服务；内置演示模型仅用于功能验证，第三方 GGUF 由你自行获取并遵守其许可。",
+                           icon: "shippingbox")
+                }
 
-            Section("隐私") {
-                Label("所有推理都在本机完成，对话内容不上传到任何服务器。", systemImage: "lock.shield")
-                Label("应用不含统计、广告或崩溃上报 SDK，不收集使用数据。", systemImage: "hand.raised")
-                Label("对话、跑分和设置只保存在本机；删除 App 即全部清除。", systemImage: "iphone")
-                Label("App 仅提供本地推理环境，不提供模型下载、上传或分发服务；内置演示模型仅用于功能验证，第三方 GGUF 由你自行获取并遵守其许可。", systemImage: "shippingbox")
-            }
-            .font(.footnote)
-
-            Section {
-                Button {
-                    openURL(repoURL)
-                } label: {
-                    HStack {
-                        Label("项目主页（GitHub）", systemImage: "link")
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption)
-                            .foregroundStyle(.tertiary)
+                infoCard("开源与致谢") {
+                    Button {
+                        openURL(repoURL)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "link")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(AppTheme.accent)
+                            Text("项目主页（GitHub）")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
+                    Text("推理内核 llama.cpp（MIT License）。模型基于 Qwen3 继续训练（Apache 2.0）。App 仅提供本地推理环境，不提供模型下载或分发服务；第三方 GGUF 的许可由获取者自行确认。")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                        .lineSpacing(2)
+                        .padding(.top, 2)
                 }
-            } header: {
-                Text("开源与致谢")
-            } footer: {
-                Text("推理内核 llama.cpp（MIT License）。模型基于 Qwen3 继续训练（Apache 2.0）。App 仅提供本地推理环境，不提供模型下载或分发服务；第三方 GGUF 的许可由获取者自行确认。")
             }
+            .listStyle(.plain)
+            .listSectionSpacing(14)
+            .listSectionSeparator(.hidden)
+            .scrollContentBackground(.hidden)
         }
         .navigationTitle("关于与隐私")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var hero: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "cpu")
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 64, height: 64)
+                .background(
+                    LinearGradient(colors: [AppTheme.accent, Color(red: 0.25, green: 0.75, blue: 0.95)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: AppTheme.accent.opacity(0.30), radius: 12, y: 6)
+            Text(appName)
+                .font(.headline)
+            Text("本地 Agent 实验室 · 离线运行")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Text("v\(version)")
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(.quaternary, in: Capsule())
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+    }
+
+    private func infoCard<Content: View>(_ title: String,
+                                         @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Eyebrow(text: title)
+            content()
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(radius: 20, elevated: false)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+        .listRowInsets(EdgeInsets(top: 5, leading: 16, bottom: 5, trailing: 16))
+    }
+
+    private func infoRow(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(value)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+        }
+    }
+
+    private func bullet(_ text: String, icon: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AppTheme.accent)
+                .frame(width: 18)
+                .padding(.top, 2)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineSpacing(3)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

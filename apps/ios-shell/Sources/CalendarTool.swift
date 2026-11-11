@@ -11,6 +11,9 @@ final class CalendarTool: LocalTool {
     private let autoConfirm: Bool
     init(autoConfirm: Bool = false) { self.autoConfirm = autoConfirm }
 
+    // 应用内自检临时跳过确认（进程内有效，不落 UserDefaults）；文件触发仍走 init 参数
+    nonisolated(unsafe) static var runtimeAutoConfirm = false
+
     // 工具定义触发文本：与训练机 SYNTH_SYS_SCHED1（synthesize_sft.py / SFT3 数据前插）逐字一致。
     static let usagePrompt = ("你是手机助手。当用户要求添加日历事件时，只输出一个工具调用块，"
         + "不要输出任何其他内容，格式：\n"
@@ -35,7 +38,8 @@ final class CalendarTool: LocalTool {
     func execute(_ arguments: [String: Any]) async throws -> ToolResult {
         let title = arguments["title"] as? String ?? ""
         let start = arguments["start_time"] as? String ?? ""
-        let end = arguments["end_time"] as? String ?? ""
+        var end = arguments["end_time"] as? String ?? ""
+        end = Self.normalizedEnd(start: start, end: end)
         let location = arguments["location"] as? String ?? ""
         let note = arguments["note"] as? String ?? ""
         var summary = "「\(title)」\n\(Self.prettyTime(start)) → \(Self.prettyTime(end))"
@@ -51,8 +55,10 @@ final class CalendarTool: LocalTool {
             throw CalendarToolError.accessDenied
         }
         // 写操作默认每次确认（产品决策：关键操作人确认；对应命题书「由谁确认和处理」）
-        if !autoConfirm {
-            guard await Self.confirmOnDevice(summary) else {
+        if !autoConfirm && !Self.runtimeAutoConfirm {
+            let ok = await Self.confirmOnDevice(summary)
+            AppLog.shared.log("日历工具：人工确认结果 \(ok)")
+            guard ok else {
                 return ToolResult(status: "error", content: "用户取消了操作，未写入日历")
             }
         }
@@ -113,11 +119,25 @@ final class CalendarTool: LocalTool {
         return top
     }
 
+    // 模型偶发给出 end == start（真机实测 15:00 → 15:00），零时长事件没有意义，统一补 1 小时
+    static func normalizedEnd(start: String, end: String) -> String {
+        guard let s = parseTime(start), let e = parseTime(end), e <= s else { return end }
+        return formatTime(s.addingTimeInterval(3600))
+    }
+
     private static func parseTime(_ s: String) -> Date? {
+        timeFormatter().date(from: s)
+    }
+
+    private static func formatTime(_ d: Date) -> String {
+        timeFormatter().string(from: d)
+    }
+
+    private static func timeFormatter() -> DateFormatter {
         let fmt = DateFormatter()
         fmt.dateFormat = "yyyy-MM-dd HH:mm"
         fmt.locale = Locale(identifier: "en_US_POSIX")  // 固定格式解析，不随系统区域设置漂移
-        return fmt.date(from: s)
+        return fmt
     }
 }
 

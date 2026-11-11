@@ -17,6 +17,8 @@
 		AA0000000000000000000059 /* TimeHints.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000005A /* TimeHints.swift */; };
 		AA000000000000000000005B /* Onboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000005C /* Onboarding.swift */; };
 		AA000000000000000000005E /* ProductShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000005D /* ProductShell.swift */; };
+		AA0000000000000000000060 /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000061 /* DesignSystem.swift */; };
+		AA0000000000000000000062 /* SelfTestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000063 /* SelfTestView.swift */; };
 		AA0000000000000000000004 /* EngineKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000014 /* EngineKit */; };
 		CC0000000000000000000001 /* sherpa-onnx in Frameworks */ = {isa = PBXBuildFile; productRef = CC0000000000000000000002 /* sherpa-onnx */; };
 		DD0000000000000000000001 /* VoicePOC.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD0000000000000000000002 /* VoicePOC.swift */; };
@@ -50,6 +52,8 @@
 		AA000000000000000000005A /* TimeHints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimeHints.swift; sourceTree = "<group>"; };
 		AA000000000000000000005C /* Onboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Onboarding.swift; sourceTree = "<group>"; };
 		AA000000000000000000005D /* ProductShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductShell.swift; sourceTree = "<group>"; };
+		AA0000000000000000000061 /* DesignSystem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystem.swift; sourceTree = "<group>"; };
+		AA0000000000000000000063 /* SelfTestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfTestView.swift; sourceTree = "<group>"; };
 		DD0000000000000000000002 /* VoicePOC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePOC.swift; sourceTree = "<group>"; };
 		EE0000000000000000000002 /* VoicePOCView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoicePOCView.swift; sourceTree = "<group>"; };
 		FF0000000000000000000002 /* VoiceService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VoiceService.swift; sourceTree = "<group>"; };
@@ -127,6 +131,8 @@
 				AA000000000000000000005A /* TimeHints.swift */,
 				AA000000000000000000005C /* Onboarding.swift */,
 				AA000000000000000000005D /* ProductShell.swift */,
+				AA0000000000000000000061 /* DesignSystem.swift */,
+				AA0000000000000000000063 /* SelfTestView.swift */,
 				DD0000000000000000000002 /* VoicePOC.swift */,
 				EE0000000000000000000002 /* VoicePOCView.swift */,
 				FF0000000000000000000002 /* VoiceService.swift */,
@@ -245,6 +251,8 @@
 				AA0000000000000000000059 /* TimeHints.swift in Sources */,
 				AA000000000000000000005B /* Onboarding.swift in Sources */,
 				AA000000000000000000005E /* ProductShell.swift in Sources */,
+				AA0000000000000000000060 /* DesignSystem.swift in Sources */,
+				AA0000000000000000000062 /* SelfTestView.swift in Sources */,
 				DD0000000000000000000001 /* VoicePOC.swift in Sources */,
 				EE0000000000000000000001 /* VoicePOCView.swift in Sources */,
 				FF0000000000000000000001 /* VoiceService.swift in Sources */,

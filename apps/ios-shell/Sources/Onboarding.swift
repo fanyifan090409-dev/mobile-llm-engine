@@ -116,15 +116,14 @@ enum DeviceBenchmark {
 
 struct OnboardingView: View {
     @Bindable var model: DemoModel
-    @Environment(\.colorScheme) private var scheme
     @State private var shownScore = 0
     @State private var applying = false
 
     var body: some View {
         ZStack {
-            background
+            AppCanvas()
             ScrollView {
-                VStack(spacing: 22) {
+                VStack(spacing: 20) {
                     header
                     if let result = model.benchmark, !model.onboardingRunning {
                         resultView(result)
@@ -132,36 +131,52 @@ struct OnboardingView: View {
                         runningView
                     }
                 }
-                .padding(24)
+                .padding(.horizontal, 22)
+                .padding(.top, 16)
+                .padding(.bottom, 34)
                 .frame(maxWidth: 560)
+                .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.hidden)
         }
     }
 
-    private var background: some View {
-        LinearGradient(
-            colors: scheme == .light
-                ? [Color(red: 0.87, green: 0.91, blue: 0.98), Color(red: 0.97, green: 0.98, blue: 1.0)]
-                : [Color(red: 0.04, green: 0.05, blue: 0.09), Color(red: 0.10, green: 0.12, blue: 0.18)],
-            startPoint: .top, endPoint: .bottom)
-        .ignoresSafeArea()
-    }
+    // MARK: 页头
 
     private var header: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 13) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .fill(LinearGradient(colors: [AppTheme.accent, AppTheme.violet],
+                                         startPoint: .topLeading, endPoint: .bottomTrailing))
+                Image(systemName: "gauge.with.dots.needle.67percent")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+            .frame(width: 52, height: 52)
+            .shadow(color: AppTheme.accent.opacity(0.30), radius: 12, y: 6)
+
+            VStack(alignment: .leading, spacing: 3) {
                 Text("设备跑分")
                     .font(.title2.bold())
-                Text("离线 · 数据不出设备 · 仅用于本机配置推荐")
+                Text("离线 · 数据不出设备 · 只用于本机配置推荐")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Spacer()
+            Spacer(minLength: 8)
             if model.onboardingRunning {
-                Button("跳过") { model.skipOnboarding() }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Button {
+                    model.skipOnboarding()
+                } label: {
+                    Text("跳过")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white.opacity(0.5), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -169,91 +184,79 @@ struct OnboardingView: View {
     // MARK: 跑分进行中
 
     private var runningView: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 24) {
             ZStack {
                 Circle()
-                    .stroke(.primary.opacity(0.10), lineWidth: 14)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 14)
                 Circle()
                     .trim(from: 0, to: CGFloat(model.onboardingProgress) / 4)
-                    .stroke(AngularGradient(colors: [.blue, .cyan, .green, .blue], center: .center),
+                    .stroke(AngularGradient(colors: [AppTheme.accent, AppTheme.violet,
+                                                     AppTheme.success, AppTheme.accent], center: .center),
                             style: StrokeStyle(lineWidth: 14, lineCap: .round))
                     .rotationEffect(.degrees(-90))
+                    .shadow(color: AppTheme.accent.opacity(0.30), radius: 10, y: 3)
                     .animation(.easeInOut(duration: 0.6), value: model.onboardingProgress)
                 VStack(spacing: 2) {
                     Text("\(model.onboardingProgress)/4")
-                        .font(.system(size: 46, weight: .bold, design: .rounded))
+                        .font(AppTheme.number(48, weight: .bold))
+                        .monospacedDigit()
                         .contentTransition(.numericText())
                     Text("轮次")
-                        .font(.caption)
+                        .font(.caption2.weight(.semibold))
+                        .tracking(1.4)
                         .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: 190, height: 190)
+            .frame(width: 200, height: 200)
 
-            Text("正在测试本机解码性能")
-                .font(.headline)
-            Text("\(model.modelShortLabel) · \(model.contextTokens / 1024)K · 标准短文负载\n约 20 秒，全程离线，不上传任何数据")
-                .font(.footnote)
-                .multilineTextAlignment(.center)
-                .foregroundStyle(.secondary)
-                .lineSpacing(3)
+            HStack(spacing: 6) {
+                ForEach(1...4, id: \.self) { i in
+                    Capsule()
+                        .fill(i <= model.onboardingProgress ? AppTheme.accent : Color.primary.opacity(0.10))
+                        .frame(width: 26, height: 4)
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: model.onboardingProgress)
+
+            VStack(spacing: 5) {
+                Text("正在测试本机解码性能")
+                    .font(.headline)
+                Text("\(model.modelShortLabel) · \(model.contextTokens / 1024)K · 标准短文负载")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Text("约 20 秒 · 全程离线 · 不上传任何数据")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .multilineTextAlignment(.center)
         }
-        .padding(.top, 30)
+        .padding(.top, 26)
     }
 
     // MARK: 跑分结果
 
     private func resultView(_ result: BenchmarkResult) -> some View {
-        VStack(spacing: 22) {
+        VStack(spacing: 18) {
             if result.rounds.isEmpty {
-                Text("跑分失败")
-                    .font(.title3.bold())
-                Text("模型未能完成标准负载，请检查模型是否加载正常后重试。")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                Button("重新跑分") { model.startBenchmark() }
-                    .buttonStyle(.borderedProminent)
+                failureCard
             } else {
-                scoreRing(result)
-                Text(scoreTitle(result.score))
-                    .font(.title3.weight(.semibold))
-                Text("基于 \(result.modelLabel) · 稳定 \(String(format: "%.1f", result.stableTps)) tok/s · 峰值 \(result.peakMB) MB")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                subScores(result)
+                ScoreDial(score: shownScore, caption: "设备分", size: 200)
+                    .padding(.top, 2)
+                VStack(spacing: 5) {
+                    Text(scoreTitle(result.score))
+                        .font(.title3.weight(.semibold))
+                    Text("基于 \(result.modelLabel)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                metrics(result)
                 if let rec = model.recommendation(for: result) {
                     recommendationCard(rec)
-                    Button {
-                        Task {
-                            applying = true
-                            await model.applyRecommendation(rec)
-                            applying = false
-                        }
-                    } label: {
-                        HStack(spacing: 8) {
-                            if applying { ProgressView().tint(.white) }
-                            Text(applying ? "正在应用…" : "使用推荐配置")
-                                .font(.headline)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(Color(red: 0.04, green: 0.52, blue: 1.0), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .foregroundStyle(.white)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(applying || model.running)
-
-                    Button("手动选择") {
-                        model.showOnboarding = false
-                        Task {
-                            try? await Task.sleep(nanoseconds: 400_000_000)
-                            model.showContextPicker = true
-                        }
-                    }
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    applyButton(rec)
+                    subScores(result)
+                    secondaryRow
+                } else {
+                    subScores(result)
                 }
             }
         }
@@ -267,65 +270,90 @@ struct OnboardingView: View {
         }
     }
 
-    private func scoreRing(_ result: BenchmarkResult) -> some View {
-        ZStack {
-            Circle()
-                .stroke(.primary.opacity(0.10), lineWidth: 16)
-            Circle()
-                .trim(from: 0, to: CGFloat(shownScore) / 100)
-                .stroke(ringGradient(result.score),
-                        style: StrokeStyle(lineWidth: 16, lineCap: .round))
-                .rotationEffect(.degrees(-90))
-                .animation(.easeOut(duration: 0.2), value: shownScore)
-            VStack(spacing: 0) {
-                Text("\(shownScore)")
-                    .font(.system(size: 68, weight: .bold, design: .rounded))
-                    .contentTransition(.numericText())
-                Text("设备分")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+    private var failureCard: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 30, weight: .light))
+                .foregroundStyle(AppTheme.warning)
+            Text("跑分失败")
+                .font(.title3.bold())
+            Text("模型未能完成标准负载，请检查模型是否加载正常后重试。")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                model.startBenchmark()
+            } label: {
+                Text("重新跑分")
+                    .frame(maxWidth: .infinity)
             }
+            .buttonStyle(PrimaryActionButtonStyle())
+            .padding(.top, 6)
         }
-        .frame(width: 220, height: 220)
-        .padding(.top, 8)
+        .padding(22)
+        .frame(maxWidth: .infinity)
+        .panel()
+    }
+
+    // 四项实测指标：速度 / 峰值 / 可用内存 / 四轮区间
+    private func metrics(_ result: BenchmarkResult) -> some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
+                            GridItem(.flexible(), spacing: 10)], spacing: 10) {
+            MetricTile(label: "稳定解码", value: String(format: "%.1f", result.stableTps),
+                       unit: "tok/s", hint: "后 3 轮均值", tint: AppTheme.accent)
+            MetricTile(label: "峰值内存", value: "\(result.peakMB)",
+                       unit: "MB", hint: "推理解码峰值", tint: AppTheme.violet)
+            MetricTile(label: "可用内存", value: String(format: "%.1f", result.availableGB),
+                       unit: "GB", hint: "跑分结束时", tint: AppTheme.success)
+            MetricTile(label: "四轮区间", value: roundRange(result.rounds),
+                       unit: "tok/s", hint: "最低 → 最高", tint: AppTheme.warning)
+        }
+    }
+
+    private func roundRange(_ rounds: [Double]) -> String {
+        guard let low = rounds.min(), let high = rounds.max() else { return "—" }
+        return String(format: "%.0f–%.0f", low, high)
     }
 
     private func subScores(_ result: BenchmarkResult) -> some View {
-        VStack(spacing: 10) {
-            subScore("速度", result.speedScore, .blue)
-            subScore("稳定", result.stabilityScore, .green)
-            subScore("内存", result.memoryScore, .orange)
+        VStack(alignment: .leading, spacing: 11) {
+            Eyebrow(text: "分数构成")
+            subScore("速度", result.speedScore, weight: "60%", color: AppTheme.accent)
+            subScore("稳定", result.stabilityScore, weight: "25%", color: AppTheme.success)
+            subScore("内存", result.memoryScore, weight: "15%", color: AppTheme.warning)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .glass()
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(radius: 18, elevated: false)
     }
 
-    private func subScore(_ title: String, _ value: Int, _ color: Color) -> some View {
+    private func subScore(_ title: String, _ value: Int, weight: String, color: Color) -> some View {
         HStack(spacing: 10) {
             Text(title)
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .frame(width: 34, alignment: .leading)
+                .frame(width: 30, alignment: .leading)
             ProgressView(value: Double(value), total: 100)
                 .tint(color)
             Text("\(value)")
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-                .frame(width: 30, alignment: .trailing)
+                .frame(width: 26, alignment: .trailing)
+            Text(weight)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.tertiary)
+                .frame(width: 32, alignment: .trailing)
         }
     }
 
     private func recommendationCard(_ rec: BenchmarkRecommendation) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack {
-                Text("推荐配置")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                Eyebrow(text: "推荐配置")
                 Spacer()
                 Image(systemName: "sparkles")
                     .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(AppTheme.accent)
             }
             Text(rec.title)
                 .font(.headline)
@@ -339,21 +367,54 @@ struct OnboardingView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glass()
+        .panel(radius: 20)
+    }
+
+    private func applyButton(_ rec: BenchmarkRecommendation) -> some View {
+        Button {
+            Task {
+                applying = true
+                await model.applyRecommendation(rec)
+                applying = false
+            }
+        } label: {
+            HStack(spacing: 8) {
+                if applying { ProgressView().tint(.white) }
+                Text(applying ? "正在应用…" : "使用推荐配置")
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(PrimaryActionButtonStyle())
+        .disabled(applying || model.running)
+    }
+
+    private var secondaryRow: some View {
+        HStack(spacing: 10) {
+            Button {
+                model.startBenchmark()
+            } label: {
+                Text("重新跑分")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryActionButtonStyle(compact: true))
+            .disabled(model.onboardingRunning || model.running)
+
+            Button {
+                model.showOnboarding = false
+                Task {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    model.showContextPicker = true
+                }
+            } label: {
+                Text("手动选择")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryActionButtonStyle(compact: true))
+        }
     }
 
     private func scoreTitle(_ score: Int) -> String {
         BenchmarkTier.of(score).title
     }
-
-    private func ringGradient(_ score: Int) -> AngularGradient {
-        let colors: [Color]
-        switch BenchmarkTier.of(score) {
-        case .strong: colors = [.green, .mint, .cyan, .green]
-        case .steady: colors = [.blue, .cyan, .green, .blue]
-        case .enough: colors = [.orange, .yellow, .green, .orange]
-        case .light: colors = [.red, .orange, .yellow, .red]
-        }
-        return AngularGradient(colors: colors, center: .center)
-    }
 }
+

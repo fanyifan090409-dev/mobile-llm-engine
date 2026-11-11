@@ -5,7 +5,6 @@ import SwiftUI
 // 界面必须回显「我理解的计算」，让用户能看出是式子读错了还是算错了。
 struct MathCalcView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.colorScheme) private var scheme
     @State private var input = ""
     @State private var outcome: Outcome?
     @State private var errorText: String?
@@ -112,13 +111,7 @@ struct MathCalcView: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .background(
-            LinearGradient(
-                colors: scheme == .light
-                    ? [Color(red: 0.88, green: 0.90, blue: 0.96), Color(red: 0.96, green: 0.97, blue: 0.99)]
-                    : [Color(red: 0.05, green: 0.05, blue: 0.08), Color(red: 0.11, green: 0.11, blue: 0.15)],
-                startPoint: .top, endPoint: .bottom)
-            .ignoresSafeArea())
+        .background(AppCanvas())
         .navigationTitle("数学计算")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

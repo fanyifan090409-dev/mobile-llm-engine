@@ -86,6 +86,30 @@ private struct HarnessTurn {
 
 enum DemoHarness {
 
+    // 应用内两档入口：快速自检 5 条冒烟；全量回归 = 原 16 条（含语音）。
+    // 文件触发（harness.run）默认全量，口径与历史结果保持一致。
+    enum Profile: String, CaseIterable {
+        case quick, full
+
+        static let quickCaseIDs: Set<String> = [
+            "cal-parent-meeting", "translate-express", "qa-yasi", "summarize-300",
+        ]
+
+        var resultFileName: String {
+            switch self {
+            case .quick: return "harness-quick.jsonl"
+            case .full: return "harness-results.jsonl"
+            }
+        }
+    }
+
+    static func expectedCount(_ profile: Profile) -> Int {
+        switch profile {
+        case .quick: return 1 + Profile.quickCaseIDs.count
+        case .full: return 1 + 3 + defaultCases.count
+        }
+    }
+
     // v1 场景集：每条对应用户真机反馈或既有能力基线
     static let defaultCases: [HarnessCase] = [
         HarnessCase(
@@ -166,55 +190,57 @@ enum DemoHarness {
 
     // MARK: - 执行
 
-    static func run(engine: EngineCore, log: AppLog) async -> HarnessSummary {
-        let cases = loadCases(log: log)
+    static func run(engine: EngineCore, log: AppLog, profile: Profile = .full,
+                    onResult: (@MainActor (HarnessCaseResult) -> Void)? = nil) async -> HarnessSummary {
+        let cases = loadCases(log: log).filter {
+            profile == .full || Profile.quickCaseIDs.contains($0.id)
+        }
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let outURL = docs.appendingPathComponent("harness-results.jsonl")
+        let outURL = docs.appendingPathComponent(profile.resultFileName)
         try? FileManager.default.removeItem(at: outURL)
         FileManager.default.createFile(atPath: outURL.path, contents: nil)
         let handle = try? FileHandle(forWritingTo: outURL)
         defer { try? handle?.close() }
 
-        log.log("HARNESS-START：\(cases.count) 例，结果写 \(outURL.lastPathComponent)")
+        // UI 内自检没有 harness.run 标记：临时跳过日历确认弹窗，结束恢复人工确认
+        let previousAutoConfirm = CalendarTool.runtimeAutoConfirm
+        CalendarTool.runtimeAutoConfirm = true
+        defer { CalendarTool.runtimeAutoConfirm = previousAutoConfirm }
+
+        log.log("HARNESS-START：\(cases.count) 例（\(profile == .quick ? "快速" : "全量")），结果写 \(outURL.lastPathComponent)")
         // 未授权时工具类用例直接判失败（避免卡在系统授权弹窗把套件挂死）
         let calendarOK = calendarAuthorized
         if !calendarOK {
             log.log("HARNESS 警告：日历未授权，工具类用例将直接判失败（请先在 App 内授权一次）")
         }
         var results: [HarnessCaseResult] = []
+        func record(_ r: HarnessCaseResult) async {
+            results.append(r)
+            log.log("HARNESS \(r.pass ? "PASS" : "FAIL") \(r.id)" +
+                    (r.reasons.isEmpty ? "" : "：\(r.reasons.joined(separator: "；"))"))
+            if let data = try? JSONEncoder().encode(r), let h = handle {
+                h.write(data)
+                h.write("\n".data(using: .utf8)!)
+            }
+            if let onResult { await onResult(r) }
+        }
+
         // 时间解析是纯本地逻辑，先跑自检；模型用例再验证端到端工具调用
         let timeFailures = TimeHints.selfTest()
         let timeResult = HarnessCaseResult(
             id: "time-hints-selftest", category: "time", pass: timeFailures.isEmpty,
             reasons: timeFailures, reply: "", toolCalls: [], decodeTps: nil, promptTps: nil,
             peakMB: nil, elapsedS: 0)
-        results.append(timeResult)
-        log.log("HARNESS \(timeResult.pass ? "PASS" : "FAIL") \(timeResult.id)" +
-                (timeFailures.isEmpty ? "" : "：\(timeFailures.joined(separator: "；"))"))
-        if let data = try? JSONEncoder().encode(timeResult), let h = handle {
-            h.write(data)
-            h.write("\n".data(using: .utf8)!)
-        }
+        await record(timeResult)
         // 语音链路自检也先于模型用例：模型缺失时保留 3 条失败记录，套件总数稳定
-        let voiceResults = await runVoiceCases(log: log)
-        for r in voiceResults {
-            results.append(r)
-            log.log("HARNESS \(r.pass ? "PASS" : "FAIL") \(r.id)" +
-                    (r.reasons.isEmpty ? "" : "：\(r.reasons.joined(separator: "；"))"))
-            if let data = try? JSONEncoder().encode(r), let h = handle {
-                h.write(data)
-                h.write("\n".data(using: .utf8)!)
+        if profile == .full {
+            for r in await runVoiceCases(log: log) {
+                await record(r)
             }
         }
         for c in cases {
             let r = await runCase(c, engine: engine, log: log, calendarAuthorized: calendarOK)
-            results.append(r)
-            log.log("HARNESS \(r.pass ? "PASS" : "FAIL") \(r.id)" +
-                    (r.reasons.isEmpty ? "" : "：\(r.reasons.joined(separator: "；"))"))
-            if let data = try? JSONEncoder().encode(r), let h = handle {
-                h.write(data)
-                h.write("\n".data(using: .utf8)!)
-            }
+            await record(r)
         }
         let failed = results.filter { !$0.pass }.map(\.id)
         let summary = HarnessSummary(total: results.count, passed: results.count - failed.count,

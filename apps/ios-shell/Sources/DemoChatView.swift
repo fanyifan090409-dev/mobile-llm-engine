@@ -377,6 +377,9 @@ final class DemoModel {
     private var history: [Message] = []   // 多轮对话历史：引擎每轮清 KV，完整历史靠这里重发
     private let log = AppLog.shared
 
+    // 自检中心与主界面共用同一个引擎，运行期间锁住聊天入口
+    var selfTestRunning = false
+
     // 多模型协作：enabled 是用户开关，active 是本次进程真正跑着的模式
     // （harness/bench 强制单模型，避免自动回归口径被实验模式污染）
     private(set) var multiModelEnabled = UserDefaults.standard.bool(forKey: "multiModelEnabled")
@@ -877,7 +880,7 @@ final class DemoModel {
                         stepActive(idx, 1, sendAt)
                     }
                     full += t
-                    messages[idx].text = full
+                    messages[idx].text = Self.visibleText(full)
                 case .toolCall(let e):
                     sawTool = true
                     toolEvent = e
@@ -980,6 +983,44 @@ final class DemoModel {
         running = false
     }
 
+    // 工具调用块只用于执行，不进气泡。真机实测工具在 JSON 闭合时就触发执行，
+    // 流里常常没有 </tool_call>，后面紧跟确认话术——所以只能按平衡大括号剔除 JSON，
+    // 不能从 <tool_call> 一路截到结尾，否则确认话会被一起吃掉
+    private static func visibleText(_ raw: String) -> String {
+        var s = raw
+        while let open = s.range(of: "<tool_call>") {
+            let rest = s[open.upperBound...]
+            if let close = rest.range(of: "</tool_call>") {
+                s.removeSubrange(open.lowerBound..<close.upperBound)
+                continue
+            }
+            guard let brace = rest.firstIndex(of: "{") else {
+                s.removeSubrange(open.lowerBound...)
+                break
+            }
+            var depth = 0
+            var end: String.Index?
+            for i in rest.indices[brace...] {
+                if rest[i] == "{" {
+                    depth += 1
+                } else if rest[i] == "}" {
+                    depth -= 1
+                    if depth == 0 {
+                        end = i
+                        break
+                    }
+                }
+            }
+            if let end {
+                s.removeSubrange(open.lowerBound...end)
+            } else {
+                s.removeSubrange(open.lowerBound...)  // JSON 仍在流式途中，先不显示
+                break
+            }
+        }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     // 无人值守跑分专用：300 字短文题（输出必触 256 token 上限），
     // 解码窗口拉满 4-5 秒，采样远稳于翻译/摘要短句；每轮前清历史防上下文累积拖慢
     static let benchPrompt = DemoPrompt(
@@ -1024,6 +1065,18 @@ final class DemoModel {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    // 自检中心入口：与聊天共用引擎，运行期间锁住输入；结果逐条回调给 UI
+    func runSelfTest(profile: DemoHarness.Profile,
+                     onResult: @escaping @MainActor (HarnessCaseResult) -> Void) async -> HarnessSummary {
+        selfTestRunning = true
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer {
+            selfTestRunning = false
+            UIApplication.shared.isIdleTimerDisabled = false
+        }
+        return await DemoHarness.run(engine: engine, log: log, profile: profile, onResult: onResult)
+    }
+
     // MARK: - 私有工具
 
     private func stepDone(_ idx: Int, _ s: Int, _ sendAt: Date, detail: String? = nil) {
@@ -1059,10 +1112,12 @@ final class DemoModel {
     }
 
     private static func resultCard(_ e: ToolCallEvent) -> ToolResultCard {
-        ToolResultCard(
+        let start = e.arguments["start_time"] ?? "—"
+        let end = e.arguments["end_time"] ?? "—"
+        return ToolResultCard(
             title: e.arguments["title"] ?? "—",
-            start: e.arguments["start_time"] ?? "—",
-            end: e.arguments["end_time"] ?? "—",
+            start: start,
+            end: CalendarTool.normalizedEnd(start: start, end: end),
             location: e.arguments["location"] ?? "",
             ok: e.status == .executed,
             detail: e.status == .executed ? "已写入系统日历" : e.resultText)
@@ -1137,6 +1192,9 @@ struct DemoChatView: View {
     @StateObject private var voice = VoiceService()
     @State private var showVoiceSheet = false
     @State private var showCalculator = false
+    @State private var showSelfTest = false
+    @State private var selfTestAutoStart = false
+    @State private var showAbout = false
     @State private var voiceDraft = ""
     @State private var voiceReplyPending = false
     @State private var showVoiceError = false
@@ -1150,18 +1208,16 @@ struct DemoChatView: View {
     static let ocrHint = "【图片识别】以下题目来自照片 OCR，公式已尽量还原成标准写法（如 x^2、1/3）；识别可能有误，请按数学常识核对后作答。\n"
 
     private var ready: Bool { if case .ready = model.phase { return true }; return false }
-    private var canSend: Bool { ready && !model.running && !input.trimmingCharacters(in: .whitespaces).isEmpty }
+    private var canSend: Bool {
+        ready && !model.running && !model.selfTestRunning
+            && !input.trimmingCharacters(in: .whitespaces).isEmpty
+    }
 
     var body: some View {
         ZStack {
-            background
+            AppCanvas()
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    statusPill
-                    contextChip
-                    rerunButton
-                }
-                .padding(.top, 10)
+                topBar
                 chatList
                 // 计算入口不需要模型，芯片行常驻；对话示例在模型未就绪时禁用
                 chips
@@ -1174,6 +1230,19 @@ struct DemoChatView: View {
         .sheet(isPresented: $model.showContextPicker) { ContextSheet(model: model) }
         .sheet(isPresented: $showVoiceSheet) { voiceConfirmSheet }
         .sheet(isPresented: $showCalculator) { NavigationStack { MathCalcView() } }
+        .sheet(isPresented: $showSelfTest, onDismiss: { selfTestAutoStart = false }) {
+            SelfTestView(model: model, autoStart: selfTestAutoStart)
+        }
+        .sheet(isPresented: $showAbout) {
+            NavigationStack {
+                AboutView(model: model)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") { showAbout = false }
+                        }
+                    }
+            }
+        }
         .fullScreenCover(isPresented: $model.showOnboarding) { OnboardingView(model: model) }
         .fullScreenCover(isPresented: $showModelLibraryFromLaunch) {
             NavigationStack { ModelLibraryView(model: model) }
@@ -1215,98 +1284,152 @@ struct DemoChatView: View {
                 showModelLibraryFromLaunch = true
             }
             await model.loadModel()
+            #if DEBUG
+            applyDebugRoute()
+            #endif
         }
     }
 
-    // MARK: 背景（浅蓝灰渐变，模拟玻璃下的环境光）
-
-    private var background: some View {
-        LinearGradient(
-            colors: scheme == .light
-                ? [Color(red: 0.88, green: 0.90, blue: 0.96), Color(red: 0.96, green: 0.97, blue: 0.99)]
-                : [Color(red: 0.05, green: 0.05, blue: 0.08), Color(red: 0.11, green: 0.11, blue: 0.15)],
-            startPoint: .top, endPoint: .bottom)
-        .ignoresSafeArea()
-    }
-
-    // MARK: 状态徽章（长按 2 秒开日志——证据链保留但不出现在演示画面）
-
-    private var statusPill: some View {
-        HStack(spacing: 7) {
-            Circle()
-                .fill(dotColor)
-                .frame(width: 8, height: 8)
-                .shadow(color: dotColor.opacity(0.7), radius: 4)
-            Text(statusText)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.primary)
+    #if DEBUG
+    // 截图/演示直达（仅 Debug）：-uiRoute home|settings|selftest|selftest-run|bench|library|about|log
+    private func applyDebugRoute() {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-uiRoute"), i + 1 < args.count else { return }
+        switch args[i + 1] {
+        case "settings": model.showContextPicker = true
+        case "selftest": showSelfTest = true
+        case "selftest-run":
+            selfTestAutoStart = true
+            showSelfTest = true
+        case "bench": model.startBenchmark()
+        case "library": showModelLibraryFromLaunch = true
+        case "about": showAbout = true
+        case "log": model.showLog = true
+        case "calc": showCalculator = true
+        case "chat-calendar":
+            // 走真实工具调用链（日历写入会弹确认，用于目检过程卡）
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                send("明天下午三点开家长会，帮我加到日历", usesTools: true)
+            }
+        case "chat-calendar-auto":
+            // 截图用：跳过人工确认，看工具完成后的完整卡片
+            CalendarTool.runtimeAutoConfirm = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                send("明天下午三点开家长会，帮我加到日历", usesTools: true)
+            }
+        default: break
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(.ultraThinMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.65), lineWidth: 1))
-        .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
-        .onLongPressGesture(minimumDuration: 2) { model.showLog = true }
+    }
+    #endif
+
+    // MARK: 顶栏（状态 → 上下文设置；主操作是自检，次级动作收进菜单）
+
+    private var topBar: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(dotColor)
+                        .frame(width: 7, height: 7)
+                        .shadow(color: dotColor.opacity(0.7), radius: 4)
+                    Text(statusText)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                }
+                Text(statusCaption)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .monospacedDigit()
+            }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard ready, !model.running else { return }
+                model.showContextPicker = true
+            }
+            // 证据链入口保留但不进演示画面：长按状态看日志
+            .onLongPressGesture(minimumDuration: 2) { model.showLog = true }
+            .accessibilityLabel("模型与上下文设置，长按查看运行日志")
+
+            Spacer(minLength: 8)
+
+            selfTestButton
+            menuButton
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 6)
+        .padding(.bottom, 2)
     }
 
-    // 上下文档位入口：当前档位直接显示在顶部，点开选择并查看代价
-    private var contextChip: some View {
+    private var selfTestButton: some View {
         Button {
-            model.showContextPicker = true
+            showSelfTest = true
         } label: {
             HStack(spacing: 5) {
-                Text("\(model.modelShortLabel) · \(model.contextTokens / 1024)K")
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("自检")
                     .font(.footnote.weight(.semibold))
-                Image(systemName: "gearshape.fill")
-                    .font(.system(size: 10, weight: .semibold))
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(AppTheme.accent)
             .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.65), lineWidth: 1))
-            .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+            .padding(.vertical, 8)
+            .background(AppTheme.accent.opacity(scheme == .dark ? 0.20 : 0.10), in: Capsule())
+            .overlay(Capsule().strokeBorder(AppTheme.accent.opacity(0.26), lineWidth: 1))
         }
         .buttonStyle(.plain)
-        .disabled(!ready || model.running)
+        .disabled(!ready || model.running || model.selfTestRunning)
+        .opacity(ready ? 1 : 0.45)
+        .accessibilityLabel("设备自检")
     }
 
-    // 主页直达重跑：重新执行 4 轮标准负载并给出新分数/推荐
-    private var rerunButton: some View {
-        Button {
-            model.startBenchmark()
-        } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.caption.weight(.semibold))
-                Text("重跑")
-                    .font(.footnote.weight(.semibold))
+    private var menuButton: some View {
+        Menu {
+            Button { model.startBenchmark() } label: {
+                Label("重新跑分", systemImage: "gauge.with.dots.needle.67percent")
             }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.65), lineWidth: 1))
-            .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
+            Button { model.showContextPicker = true } label: {
+                Label("模型与上下文", systemImage: "slider.horizontal.3")
+            }
+            Button { model.showLog = true } label: {
+                Label("运行日志", systemImage: "text.alignleft")
+            }
+            Button { showAbout = true } label: {
+                Label("关于与隐私", systemImage: "info.circle")
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 34)
+                .chromeCapsule()
         }
-        .buttonStyle(.plain)
-        .disabled(!ready || model.running || model.onboardingRunning)
-        .accessibilityLabel("重新跑分")
+        .disabled(!ready && !model.onboardingRunning)
     }
 
     private var dotColor: Color {
         switch model.phase {
-        case .loading: return .orange
-        case .ready: return Color(red: 0.19, green: 0.82, blue: 0.35)
-        case .failed: return .red
+        case .loading: return AppTheme.warning
+        case .ready: return AppTheme.success
+        case .failed: return AppTheme.danger
         }
     }
 
     private var statusText: String {
         switch model.phase {
-        case .loading: return "本地模型加载中…"
-        case .ready: return model.multiModelActive ? "离线 · 双模型协作" : "离线 · 数据不出设备"
-        case .failed: return "模型加载失败 · 长按查看日志"
+        case .loading: return "正在加载模型"
+        case .ready: return model.multiModelActive ? "双模型协作" : "离线 · 数据不出设备"
+        case .failed: return "模型加载失败"
+        }
+    }
+
+    private var statusCaption: String {
+        switch model.phase {
+        case .loading: return "装载本地权重与工具…"
+        case .ready:
+            return "\(model.modelShortLabel) · \(model.contextTokens / 1024)K · \(DemoModel.speedTitle(model.speedTier))"
+        case .failed: return "长按查看运行日志"
         }
     }
 
@@ -1340,22 +1463,61 @@ struct DemoChatView: View {
         }
         .overlay {
             if model.messages.isEmpty, ready {
-                VStack(spacing: 8) {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 34, weight: .light))
-                        .foregroundStyle(.secondary)
-                    Text("Agent 实验室")
-                        .font(.title3.weight(.semibold))
-                    Text("本地推理 · 工具调用 · 数据不出设备")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text("试试下面的示例，或直接提问")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                }
-                .allowsHitTesting(false)
+                emptyHero
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
             }
         }
+    }
+
+    // 空态：产品定位一句话 + 三个可验证标签，代替原来的三行纯文字
+    private var emptyHero: some View {
+        VStack(spacing: 16) {
+            ZStack {
+                Circle()
+                    .fill(LinearGradient(
+                        colors: [AppTheme.accent.opacity(scheme == .dark ? 0.26 : 0.15),
+                                 AppTheme.violet.opacity(scheme == .dark ? 0.18 : 0.10)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .frame(width: 92, height: 92)
+                Circle()
+                    .strokeBorder(.white.opacity(scheme == .dark ? 0.16 : 0.75), lineWidth: 1)
+                    .frame(width: 92, height: 92)
+                Image(systemName: "brain.head.profile")
+                    .font(.system(size: 38, weight: .ultraLight))
+                    .foregroundStyle(AppTheme.accent)
+            }
+            VStack(spacing: 6) {
+                Text("Agent 实验室")
+                    .font(.title2.weight(.semibold))
+                Text("本地推理 · 工具调用 · 数据不出设备")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                heroTag("断网可用", icon: "wifi.slash")
+                heroTag("0 上传", icon: "icloud.slash")
+                heroTag("\(model.modelShortLabel) · \(model.contextTokens / 1024)K", icon: "cpu")
+            }
+            Text("试试下面的示例，或直接提问")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.top, 2)
+        }
+    }
+
+    private func heroTag(_ text: String, icon: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+            Text(text)
+                .font(.caption2.weight(.medium))
+        }
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.12 : 0.60), lineWidth: 1))
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {
@@ -1375,11 +1537,12 @@ struct DemoChatView: View {
                     showCalculator = true
                 } label: {
                     Label("计算", systemImage: "function")
-                        .font(.caption)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.55), lineWidth: 1))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(AppTheme.accent)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(AppTheme.accent.opacity(scheme == .dark ? 0.18 : 0.09), in: Capsule())
+                        .overlay(Capsule().strokeBorder(AppTheme.accent.opacity(0.24), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 ForEach(DemoModel.demoPrompts, id: \.text) { p in
@@ -1387,14 +1550,15 @@ struct DemoChatView: View {
                         send(p.text, usesTools: p.usesTools)
                     } label: {
                         Text(p.label)
-                            .font(.caption)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 7)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 8)
                             .background(.ultraThinMaterial, in: Capsule())
-                            .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.55), lineWidth: 1))
+                            .overlay(Capsule().strokeBorder(.white.opacity(scheme == .dark ? 0.12 : 0.60), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
-                    .disabled(model.running || !ready)
+                    .disabled(model.running || model.selfTestRunning || !ready)
                 }
             }
             .padding(.horizontal, 16)
@@ -1427,11 +1591,11 @@ struct DemoChatView: View {
                     } else {
                         Image(systemName: "photo")
                             .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
+                            .foregroundStyle(AppTheme.accent)
                     }
                 }
-                .frame(width: 30, height: 30)
-                .background(Color(red: 0.90, green: 0.94, blue: 1.0), in: Circle())
+                .frame(width: 31, height: 31)
+                .background(AppTheme.accent.opacity(scheme == .dark ? 0.20 : 0.10), in: Circle())
             }
             .disabled(!ready || model.running || ocrBusy)
             .accessibilityLabel("图片识别")
@@ -1445,41 +1609,50 @@ struct DemoChatView: View {
             } label: {
                 Image(systemName: voice.isRecording ? "stop.fill" : "mic.fill")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(voice.isRecording ? .white : Color(red: 0.04, green: 0.52, blue: 1.0))
-                    .frame(width: 30, height: 30)
+                    .foregroundStyle(voice.isRecording ? .white : AppTheme.accent)
+                    .frame(width: 31, height: 31)
                     .background(
-                        voice.isRecording ? Color.red : Color(red: 0.90, green: 0.94, blue: 1.0),
+                        voice.isRecording ? AppTheme.danger : AppTheme.accent.opacity(scheme == .dark ? 0.20 : 0.10),
                         in: Circle())
             }
             .disabled(!ready || model.running)
             .accessibilityLabel(voice.isRecording ? "停止录音" : "语音输入")
 
             TextField("问点什么…", text: $input, axis: .vertical)
+                .font(.subheadline)
                 .lineLimit(1...4)
                 .focused($focused)
                 .submitLabel(.send)
                 .onSubmit { send(input) }
-                .disabled(!ready)
+                .disabled(!ready || model.selfTestRunning)
             Button {
                 send(input)
             } label: {
                 Image(systemName: "arrow.up")
                     .font(.system(size: 13, weight: .bold))
                     .foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(canSend ? Color(red: 0.04, green: 0.52, blue: 1.0) : Color(.systemGray4), in: Circle())
+                    .frame(width: 31, height: 31)
+                    .background(
+                        canSend
+                            ? AnyShapeStyle(LinearGradient(colors: [AppTheme.accent.opacity(0.88), AppTheme.accent],
+                                                           startPoint: .top, endPoint: .bottom))
+                            : AnyShapeStyle(Color(.systemGray4)),
+                        in: Circle())
+                    .shadow(color: canSend ? AppTheme.accent.opacity(0.35) : .clear, radius: 8, y: 3)
             }
             .disabled(!canSend)
             .sensoryFeedback(.impact(weight: .light), trigger: sentCount)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous)
-            .strokeBorder(.white.opacity(scheme == .dark ? 0.14 : 0.65), lineWidth: 1))
-        .shadow(color: .black.opacity(0.08), radius: 14, y: 6)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous)
+            .strokeBorder(focused ? AppTheme.accent.opacity(0.38) : .white.opacity(scheme == .dark ? 0.14 : 0.66),
+                          lineWidth: focused ? 1.4 : 1))
+        .shadow(color: .black.opacity(scheme == .dark ? 0.34 : 0.08), radius: 18, y: 8)
         .padding(.horizontal, 16)
         .padding(.bottom, 14)
+        .animation(.easeOut(duration: 0.18), value: focused)
     }
 
     // 手动输入按意图路由（chips 显式传 true/false）；默认不挂工具，避免翻译/闲聊被误判成加日历
@@ -1619,110 +1792,24 @@ struct ContextSheet: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    ForEach(DemoModel.availableModels) { opt in
-                        Button {
-                            selectModel(opt)
-                        } label: {
-                            modelRow(opt)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.running || model.multiModelActive)
+            ZStack {
+                AppCanvas()
+                ScrollView {
+                    VStack(spacing: 14) {
+                        modelCard
+                        multiModelCard
+                        speedCard
+                        contextCard
+                        costCard
+                        deviceCard
+                        moreCard
                     }
-                } header: {
-                    Text("模型档位")
-                } footer: {
-                    Text(model.multiModelActive
-                         ? "双模型模式下模型档位锁定；先关闭「多模型协作」再切换。"
-                         : "速度来自 iPhone 18 Pro Max 实测；峰值按当前 \(model.contextTokens / 1024)K 上下文估算。切档后模型重新加载，对话历史保留。")
+                    .padding(.horizontal, 18)
+                    .padding(.top, 8)
+                    .padding(.bottom, 34)
+                    .frame(maxWidth: .infinity)
                 }
-
-                multiModelSection
-
-                Section {
-                    ForEach(SpeedTier.allCases, id: \.rawValue) { tier in
-                        Button {
-                            model.setSpeedTier(tier)
-                        } label: {
-                            speedRow(tier)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.running)
-                    }
-                } header: {
-                    Text("速度档位")
-                } footer: {
-                    Text("实测解码速度四档几乎无差（内存带宽瓶颈），主要影响首 token 速度与功耗；下一次生成生效，无需重载。")
-                }
-
-                Section {
-                    ForEach(DemoModel.contextOptions) { opt in
-                        Button {
-                            // 16K/32K 在 8GB 机型上可能被系统终止，二次确认
-                            if opt.tokens >= 16384 {
-                                pendingLarge = opt
-                            } else {
-                                select(opt)
-                            }
-                        } label: {
-                            row(opt)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(model.running)
-                    }
-                } header: {
-                    Text("上下文窗口")
-                } footer: {
-                    Text("上下文 = 输入 + 输出。切档后模型会重新加载（约 2 秒），对话历史保留；峰值内存见上方模型档位估算。")
-                }
-
-                Section("代价") {
-                    Label("每 1K tokens 约占 110 MB 内存（KV 缓存）", systemImage: "memorychip")
-                    Label("上下文越长，首 token 越慢；解码速度基本不变", systemImage: "speedometer")
-                    Label("8GB 机型建议不超过 8K，16K/32K 可能被系统终止", systemImage: "exclamationmark.triangle")
-                }
-                .font(.footnote)
-
-                Section("设备") {
-                    HStack {
-                        Text("设备分")
-                        Spacer()
-                        Text(model.lastScore > 0
-                             ? "\(model.lastScore) · \(BenchmarkTier.of(model.lastScore).rawValue)"
-                             : "未跑分")
-                            .foregroundStyle(.secondary)
-                    }
-                    Text("分档：80–100 强 · 60–79 稳 · 40–59 够用 · 0–39 轻量")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                    Button("重新跑分") {
-                        dismiss()
-                        Task {
-                            try? await Task.sleep(nanoseconds: 400_000_000)
-                            model.startBenchmark()
-                        }
-                    }
-                    .disabled(model.running)
-                }
-
-                Section("更多") {
-                    NavigationLink {
-                        MathCalcView()
-                    } label: {
-                        Label("数学计算", systemImage: "function")
-                    }
-                    NavigationLink {
-                        ModelLibraryView(model: model)
-                    } label: {
-                        Label("模型库", systemImage: "square.stack.3d.up")
-                    }
-                    NavigationLink {
-                        AboutView(model: model)
-                    } label: {
-                        Label("关于与隐私", systemImage: "info.circle")
-                    }
-                }
+                .scrollIndicators(.hidden)
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
@@ -1742,27 +1829,65 @@ struct ContextSheet: View {
                 Text("\(pendingLarge?.title ?? "") 上下文可能因内存不足被系统终止，首次加载也更慢。")
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(34)
     }
 
-    private var ready: Bool {
-        if case .ready = model.phase { return true }
-        return false
+    // MARK: 分区卡
+
+    private func card<Content: View>(_ title: String, footer: String? = nil,
+                                     @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Eyebrow(text: title)
+            VStack(spacing: 0) { content() }
+            if let footer {
+                Text(footer)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .lineSpacing(2)
+                    .padding(.top, 2)
+            }
+        }
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .panel(radius: 20, elevated: false)
     }
 
-    private var multiModelSection: some View {
-        Section {
+    private var modelCard: some View {
+        let models = DemoModel.availableModels
+        return card("模型档位", footer: model.multiModelActive
+                    ? "双模型模式下模型档位锁定；先关闭「多模型协作」再切换。"
+                    : "速度来自 iPhone 18 Pro Max 实测；峰值按当前 \(model.contextTokens / 1024)K 上下文估算。切档后模型重新加载，对话历史保留。") {
+            ForEach(Array(models.enumerated()), id: \.element.id) { index, opt in
+                Button {
+                    selectModel(opt)
+                } label: {
+                    modelRow(opt)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.running || model.multiModelActive)
+                if index < models.count - 1 { SoftDivider() }
+            }
+        }
+    }
+
+    private var multiModelCard: some View {
+        card("多模型协作（实验）",
+             footer: "开启后领队负责派单、工人负责日期换算与工具调用；写日历/提醒仍每次弹窗确认。翻译/摘要执行器暂未接入。关闭即恢复当前单模型，历史保留。") {
             Toggle(isOn: Binding(
                 get: { model.multiModelEnabled },
                 set: { on in Task { await model.setMultiModel(on) } })) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("多模型协作（实验）")
-                        .font(.body.weight(.medium))
-                    Text("1.7B 领队 + 0.6B 工人，都在本地")
+                    Text("1.7B 领队 + 0.6B 工人")
+                        .font(.subheadline.weight(.medium))
+                    Text("都在本地，断网可用")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
+            .tint(AppTheme.accent)
+            .padding(.vertical, 6)
             .disabled(!ready || model.running || model.multiModelBusy
                       || (DemoModel.multiModelPair() == nil && !model.multiModelEnabled))
 
@@ -1773,42 +1898,185 @@ struct ContextSheet: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                .padding(.vertical, 4)
             }
 
+            SoftDivider()
+
             if let pair = DemoModel.multiModelPair() {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 4) {
                     Text("领队：\(pair.leader.lastPathComponent)")
                     Text("工人：\(pair.worker.lastPathComponent)")
                     Text("峰值约 \(String(format: "%.1f", DemoModel.multiModelPeakGB(contextTokens: model.contextTokens))) GB（领队 \(model.contextTokens / 1024)K + 工人 2K）")
                         .monospacedDigit()
                         .foregroundStyle(.tertiary)
                 }
-                .font(.caption)
+                .font(.caption2)
+                .padding(.vertical, 4)
             } else {
-                Label("缺少 SFT20 领队或 SFT20c 工人模型，请先在模型库导入", systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
+                Label("缺少 SFT20 领队或 SFT20c 工人模型，请先在模型库导入",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.caption2)
+                    .foregroundStyle(AppTheme.warning)
+                    .padding(.vertical, 4)
             }
 
             if model.multiModelEnabled {
+                SoftDivider()
                 Toggle(isOn: Binding(
                     get: { model.workflowVisualizationEnabled },
                     set: { model.setWorkflowVisualization($0) })) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("工作流可视化")
-                            .font(.body.weight(.medium))
+                            .font(.subheadline.weight(.medium))
                         Text("显示领队 → 工人 → 工具的执行图")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
+                .tint(AppTheme.accent)
+                .padding(.vertical, 6)
                 .disabled(model.running)
             }
-        } header: {
-            Text("多模型协作（实验）")
-        } footer: {
-            Text("开启后领队负责派单、工人负责日期换算与工具调用；写日历/提醒仍每次弹窗确认。翻译/摘要执行器暂未接入。关闭即恢复当前单模型，历史保留。")
         }
+    }
+
+    private var speedCard: some View {
+        card("速度档位",
+             footer: "实测解码速度四档几乎无差（内存带宽瓶颈），主要影响首 token 速度与功耗；下一次生成生效，无需重载。") {
+            ForEach(Array(SpeedTier.allCases.enumerated()), id: \.element.rawValue) { index, tier in
+                Button {
+                    model.setSpeedTier(tier)
+                } label: {
+                    speedRow(tier)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.running)
+                if index < SpeedTier.allCases.count - 1 { SoftDivider() }
+            }
+        }
+    }
+
+    private var contextCard: some View {
+        card("上下文窗口",
+             footer: "上下文 = 输入 + 输出。切档后模型会重新加载（约 2 秒），对话历史保留；峰值内存见上方模型档位估算。") {
+            ForEach(Array(DemoModel.contextOptions.enumerated()), id: \.element.id) { index, opt in
+                Button {
+                    // 16K/32K 在 8GB 机型上可能被系统终止，二次确认
+                    if opt.tokens >= 16384 {
+                        pendingLarge = opt
+                    } else {
+                        select(opt)
+                    }
+                } label: {
+                    row(opt)
+                }
+                .buttonStyle(.plain)
+                .disabled(model.running)
+                if index < DemoModel.contextOptions.count - 1 { SoftDivider() }
+            }
+        }
+    }
+
+    private var costCard: some View {
+        card("代价") {
+            costRow("每 1K tokens 约占 110 MB 内存（KV 缓存）", icon: "memorychip", tint: AppTheme.violet)
+            costRow("上下文越长，首 token 越慢；解码速度基本不变", icon: "speedometer", tint: AppTheme.accent)
+            costRow("8GB 机型建议不超过 8K，16K/32K 可能被系统终止", icon: "exclamationmark.triangle", tint: AppTheme.warning)
+        }
+    }
+
+    private var deviceCard: some View {
+        card("设备") {
+            HStack {
+                Text("设备分")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Text(model.lastScore > 0
+                     ? "\(model.lastScore) · \(BenchmarkTier.of(model.lastScore).rawValue)"
+                     : "未跑分")
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
+            }
+            .padding(.vertical, 4)
+            Text("分档：80–100 强 · 60–79 稳 · 40–59 够用 · 0–39 轻量")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, 8)
+            Button {
+                dismiss()
+                Task {
+                    try? await Task.sleep(nanoseconds: 400_000_000)
+                    model.startBenchmark()
+                }
+            } label: {
+                Text("重新跑分")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(SecondaryActionButtonStyle(compact: true))
+            .disabled(model.running)
+        }
+    }
+
+    private var moreCard: some View {
+        card("更多") {
+            NavigationLink { MathCalcView() } label: {
+                moreLabel("数学计算", icon: "function", tint: AppTheme.violet)
+            }
+            .buttonStyle(.plain)
+            SoftDivider()
+            NavigationLink { ModelLibraryView(model: model) } label: {
+                moreLabel("模型库", icon: "square.stack.3d.up", tint: AppTheme.accent)
+            }
+            .buttonStyle(.plain)
+            SoftDivider()
+            NavigationLink { AboutView(model: model) } label: {
+                moreLabel("关于与隐私", icon: "info.circle", tint: AppTheme.success)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func costRow(_ text: String, icon: String, tint: Color) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 18)
+                .padding(.top, 2)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func moreLabel(_ title: String, icon: String, tint: Color) -> some View {
+        HStack(spacing: 11) {
+            Image(systemName: icon)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 28, height: 28)
+                .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+            Spacer()
+            Image(systemName: "chevron.right")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
+    }
+
+    private var ready: Bool {
+        if case .ready = model.phase { return true }
+        return false
     }
 
     private func select(_ opt: DemoModel.ContextOption) {
@@ -1838,9 +2106,10 @@ struct ContextSheet: View {
             Spacer()
             if model.currentModelFile == opt.file {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
+                    .foregroundStyle(AppTheme.accent)
             }
         }
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
     }
 
@@ -1862,9 +2131,10 @@ struct ContextSheet: View {
             Spacer()
             if model.speedTier == tier {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
+                    .foregroundStyle(AppTheme.accent)
             }
         }
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
     }
 
@@ -1893,9 +2163,10 @@ struct ContextSheet: View {
             Spacer()
             if model.contextTokens == opt.tokens {
                 Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
+                    .foregroundStyle(AppTheme.accent)
             }
         }
+        .padding(.vertical, 9)
         .contentShape(Rectangle())
     }
 }
@@ -1915,7 +2186,7 @@ struct MessageRow: View {
         }
     }
 
-    // 用户气泡：系统蓝 + 右下小尾巴（iMessage 同款形状语义）
+    // 用户气泡：品牌蓝渐变 + 右下小尾巴（iMessage 同款形状语义）
     private var userBubble: some View {
         HStack {
             Spacer(minLength: 56)
@@ -1925,11 +2196,16 @@ struct MessageRow: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(
-                    Color(red: 0.04, green: 0.52, blue: 1.0),
+                    LinearGradient(colors: [AppTheme.accent.opacity(0.92), AppTheme.accent],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing),
                     in: UnevenRoundedRectangle(
-                        topLeadingRadius: 18, bottomLeadingRadius: 18,
-                        bottomTrailingRadius: 5, topTrailingRadius: 18, style: .continuous))
-                .shadow(color: .blue.opacity(0.25), radius: 10, y: 4)
+                        topLeadingRadius: 20, bottomLeadingRadius: 20,
+                        bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous))
+                .overlay(UnevenRoundedRectangle(
+                    topLeadingRadius: 20, bottomLeadingRadius: 20,
+                    bottomTrailingRadius: 6, topTrailingRadius: 20, style: .continuous)
+                    .strokeBorder(.white.opacity(0.18), lineWidth: 1))
+                .shadow(color: AppTheme.accent.opacity(0.28), radius: 12, y: 5)
         }
     }
 
@@ -1980,7 +2256,7 @@ struct MessageRow: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .glass()
+        .glass(radius: 20, elevated: false)
     }
 }
 
@@ -1988,7 +2264,6 @@ struct MessageRow: View {
 
 struct ProcessCard: View {
     let steps: [ProcessStep]
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -2003,9 +2278,7 @@ struct ProcessCard: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         // 内嵌卡不用第二层半透明材质（苹果规则：半透明面不能叠半透明面），用弱底色区分层次
-        .background(
-            scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .insetPanel(radius: 14)
     }
 }
 
@@ -2058,9 +2331,9 @@ struct StepRow: View {
 
     private var badgeColor: Color {
         switch step.state {
-        case .done: return Color(red: 0.19, green: 0.82, blue: 0.35)    // 系统绿
-        case .active: return Color(red: 0.04, green: 0.52, blue: 1.0)   // 系统蓝
-        case .failed: return Color(red: 1.0, green: 0.23, blue: 0.19)   // 系统红
+        case .done: return AppTheme.success
+        case .active: return AppTheme.accent
+        case .failed: return AppTheme.danger
         case .pending: return Color(.systemGray5)
         }
     }
@@ -2070,7 +2343,6 @@ struct StepRow: View {
 
 struct ResultCardView: View {
     let card: ToolResultCard
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -2081,7 +2353,7 @@ struct ResultCardView: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: card.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .foregroundStyle(card.ok ? Color(red: 0.19, green: 0.82, blue: 0.35) : .red)
+                    .foregroundStyle(card.ok ? AppTheme.success : AppTheme.danger)
                 Text(card.detail)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -2091,9 +2363,7 @@ struct ResultCardView: View {
         .font(.footnote)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .insetPanel(radius: 14)
     }
 
     private func row(_ label: String, _ value: String) -> some View {
@@ -2109,13 +2379,12 @@ struct ResultCardView: View {
 // 双模型派单卡：工人名 / 子任务 / 真实执行结果
 struct DispatchCardView: View {
     let card: DispatchCard
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.triangle.branch")
-                    .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
+                    .foregroundStyle(AppTheme.accent)
                 Text("多模型派单")
                     .font(.caption.weight(.semibold))
                 Spacer()
@@ -2131,7 +2400,7 @@ struct DispatchCardView: View {
             }
             HStack(alignment: .top, spacing: 6) {
                 Image(systemName: card.ok ? "checkmark.circle.fill" : "xmark.circle.fill")
-                    .foregroundStyle(card.ok ? Color(red: 0.19, green: 0.82, blue: 0.35) : .red)
+                    .foregroundStyle(card.ok ? AppTheme.success : AppTheme.danger)
                 Text(card.detail)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
@@ -2140,9 +2409,7 @@ struct DispatchCardView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            scheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.045),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .insetPanel(radius: 14)
     }
 }
 
@@ -2186,7 +2453,7 @@ struct WorkflowCard: View {
             HStack(spacing: 7) {
                 Image(systemName: "arrow.triangle.branch")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color(red: 0.04, green: 0.52, blue: 1.0))
+                    .foregroundStyle(AppTheme.accent)
                 Text("Agent 工作流")
                     .font(.caption.weight(.semibold))
                 Spacer()
@@ -2211,8 +2478,8 @@ struct WorkflowCard: View {
                 }
                 if let result = trace.resultDetail, !result.isEmpty {
                     let tint: Color? = trace.tool == .done
-                        ? Color(red: 0.12, green: 0.62, blue: 0.27)
-                        : (trace.tool == .failed ? .red : nil)
+                        ? AppTheme.success
+                        : (trace.tool == .failed ? AppTheme.danger : nil)
                     detailRow(label: "结果", text: result, tint: tint)
                 }
             } else {
@@ -2250,8 +2517,7 @@ struct WorkflowCard: View {
     }
 
     private var statusPill: some View {
-        let tint: Color = failed ? .red : (running ? Color(red: 0.04, green: 0.52, blue: 1.0)
-                                                  : Color(red: 0.12, green: 0.62, blue: 0.27))
+        let tint: Color = failed ? AppTheme.danger : (running ? AppTheme.accent : AppTheme.success)
         return HStack(spacing: 4) {
             Circle().fill(tint).frame(width: 5, height: 5)
             Text(failed ? "失败" : (running ? "运行中" : "已完成"))
@@ -2293,9 +2559,9 @@ private struct WorkflowNodeView: View {
     private var tint: Color {
         switch state {
         case .pending: return Color(.systemGray3)
-        case .active: return Color(red: 0.04, green: 0.52, blue: 1.0)
-        case .done: return Color(red: 0.12, green: 0.62, blue: 0.27)
-        case .failed: return .red
+        case .active: return AppTheme.accent
+        case .done: return AppTheme.success
+        case .failed: return AppTheme.danger
         }
     }
 
@@ -2348,9 +2614,9 @@ private struct WorkflowConnector: View {
     private var color: Color {
         switch state {
         case .pending: return Color(.systemGray4)
-        case .active: return Color(red: 0.04, green: 0.52, blue: 1.0).opacity(0.65)
-        case .done: return Color(red: 0.12, green: 0.62, blue: 0.27).opacity(0.65)
-        case .failed: return Color.red.opacity(0.55)
+        case .active: return AppTheme.accent.opacity(0.65)
+        case .done: return AppTheme.success.opacity(0.65)
+        case .failed: return AppTheme.danger.opacity(0.55)
         }
     }
 
@@ -2364,36 +2630,6 @@ private struct WorkflowConnector: View {
         .frame(width: 15)
         .padding(.top, 18)
     }
-}
-
-// ==================== 玻璃材质 ====================
-
-// 玻璃 = ultraThinMaterial 底 + 白色渐变覆盖（模拟受光）+ 顶部亮边 + 浅投影。
-// 部署目标 iOS 17，不用 glassEffect（26+），此组合在 17/18/26 上观感一致
-private struct Glass: ViewModifier {
-    @Environment(\.colorScheme) private var scheme
-
-    func body(content: Content) -> some View {
-        let light = scheme == .light
-        content
-            .background {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(.ultraThinMaterial)
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(LinearGradient(
-                        colors: light ? [.white.opacity(0.42), .white.opacity(0.08)] : [.white.opacity(0.10), .white.opacity(0.03)],
-                        startPoint: .top, endPoint: .bottom))
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(LinearGradient(
-                        colors: light ? [.white.opacity(0.85), .white.opacity(0.15)] : [.white.opacity(0.22), .white.opacity(0.05)],
-                        startPoint: .top, endPoint: .bottom), lineWidth: 1)
-            }
-            .shadow(color: .black.opacity(light ? 0.07 : 0.28), radius: 16, y: 8)
-    }
-}
-
-extension View {
-    func glass() -> some View { modifier(Glass()) }
 }
 
 // ==================== 打字闪烁条 ====================
@@ -2428,15 +2664,43 @@ struct ShimmerBar: View {
 struct LogSheetView: View {
     @ObservedObject var log: AppLog
     @Environment(\.dismiss) private var dismiss
+    @State private var includeEngine = false
+
+    private var shown: [String] {
+        includeEngine ? Array(log.engineLines.suffix(600)) : Array(log.lines.suffix(800))
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                Text(log.lines.joined(separator: "\n"))
-                    .font(.footnote.monospaced())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                    .textSelection(.enabled)
+            ZStack {
+                AppCanvas()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Toggle(isOn: $includeEngine) {
+                            Text("包含 llama.cpp 内部日志（\(log.engineLines.count) 条）")
+                                .font(.footnote)
+                        }
+                        .tint(AppTheme.accent)
+                        .padding(12)
+                        .insetPanel()
+
+                        Text(includeEngine
+                             ? "引擎日志最近 \(shown.count) 条 · 完整日志在 Documents/engine-shell.log"
+                             : "业务日志最近 \(shown.count) 条 · 完整日志在 Documents/engine-shell.log")
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+
+                        Text(shown.isEmpty ? "暂无日志" : shown.joined(separator: "\n"))
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(14)
+                            .textSelection(.enabled)
+                            .panel(radius: 16, elevated: false)
+                    }
+                    .padding(16)
+                }
+                .scrollIndicators(.hidden)
             }
             .navigationTitle("运行日志")
             .navigationBarTitleDisplayMode(.inline)
@@ -2444,5 +2708,7 @@ struct LogSheetView: View {
                 Button("关闭") { dismiss() }
             }
         }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
     }
 }
