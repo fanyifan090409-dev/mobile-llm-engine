@@ -8,13 +8,19 @@ struct SelfTestView: View {
     let model: DemoModel
     var autoStart = false
     @Environment(\.dismiss) private var dismiss
-    @State private var profile: DemoHarness.Profile = .quick
+    @State private var profile: DemoHarness.Profile
     @State private var running = false
     @State private var results: [HarnessCaseResult] = []
     @State private var summary: HarnessSummary?
     @State private var startedAt = Date()
     @State private var calendarOK = SelfTestView.calendarAuthorized()
     @State private var requestingCalendar = false
+
+    init(model: DemoModel, autoStart: Bool = false, initialProfile: DemoHarness.Profile = .quick) {
+        self.model = model
+        self.autoStart = autoStart
+        _profile = State(initialValue: initialProfile)
+    }
 
     private var expected: Int { DemoHarness.expectedCount(profile) }
     private var progress: Double {
@@ -178,7 +184,7 @@ struct SelfTestView: View {
                         Text(p == .quick ? "快速自检" : "全量回归")
                             .font(.subheadline.weight(.semibold))
                         Text(p == .quick ? "\(DemoHarness.expectedCount(.quick)) 项 · 约 1 分钟"
-                                         : "\(DemoHarness.expectedCount(.full)) 项 · 约 4–6 分钟")
+                                         : "\(DemoHarness.expectedCount(.full)) 项 · 约 1 分钟")
                             .font(.caption2)
                             .opacity(0.7)
                     }

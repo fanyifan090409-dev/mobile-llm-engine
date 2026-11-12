@@ -5,6 +5,8 @@ import SwiftUI
 // 界面必须回显「我理解的计算」，让用户能看出是式子读错了还是算错了。
 struct MathCalcView: View {
     @Environment(\.dismiss) private var dismiss
+    // 截图/演示直达用：传入算式后自动计算一次
+    var initialExpression: String? = nil
     @State private var input = ""
     @State private var outcome: Outcome?
     @State private var errorText: String?
@@ -114,6 +116,12 @@ struct MathCalcView: View {
         .background(AppCanvas())
         .navigationTitle("数学计算")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            if let expr = initialExpression, input.isEmpty {
+                input = expr
+                calculate()
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("完成") { dismiss() }
