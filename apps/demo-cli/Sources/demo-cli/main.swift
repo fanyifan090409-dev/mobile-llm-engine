@@ -41,6 +41,10 @@ struct CLIOptions {
     var calcSelftest = false
     /// 模型工具模式：注册 math_eval（二期训练前的实验入口）
     var mathTool = false
+    /// 安全闸门：一次性/交互输入进模型前先过确定性规则
+    var safetyGuard = false
+    /// 安全闸门判定表自测（不加载模型）
+    var safetyTest = false
 }
 
 func parseSpeed(_ s: String) -> SpeedTier {
@@ -90,6 +94,8 @@ func parseArgs() -> CLIOptions {
         case "--calc-data": opts.calcData = take(&args)
         case "--calc-selftest": opts.calcSelftest = true
         case "--math": opts.mathTool = true
+        case "--safety-guard": opts.safetyGuard = true
+        case "--safety-test": opts.safetyTest = true
         default:
             print("未知参数：\(a)", to: &standardError)
         }
@@ -108,6 +114,19 @@ struct DemoCLI {
         let opts = parseArgs()
         if opts.calcSelftest {
             exit(CalcSelfTest.run() ? 0 : 1)
+        }
+        if opts.safetyTest {
+            exit(SafetySelfTest.run() ? 0 : 1)
+        }
+        // 一次性模式的拦截放在加载模型之前：既省时间，也能证明请求根本没进模型
+        if opts.safetyGuard, let p = opts.prompt {
+            let d = SafetyGate.inspectUser(p)
+            if d.isBlocked {
+                print("【安全闸门】\(d.summary)")
+                print(SafetyGate.refusal(for: d.topHit))
+                print("（模型未加载：请求在进模型前被拒绝）")
+                exit(0)
+            }
         }
         if opts.calcRepl {
             exit(CalcCLI.run(nil, opts: opts))
@@ -213,6 +232,14 @@ struct DemoCLI {
                 fflush(stdout)
                 guard let line = readLine() else { break }
                 if line.isEmpty { continue }
+                if opts.safetyGuard {
+                    let d = SafetyGate.inspectUser(line)
+                    if d.isBlocked {
+                        print("\n【安全闸门】\(d.summary)")
+                        print(SafetyGate.refusal(for: d.topHit))
+                        continue
+                    }
+                }
                 history.append(Message(role: "user", content: line))
                 var full = ""
                 print("助手> ", terminator: "")
