@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, initial-scale=1">
+<title>AIY 27 — Data Chapters</title>
+<style>
+  @font-face { font-family:'Space Grotesk'; src:url('./assets/fonts/SpaceGrotesk-Bold.ttf') format('truetype'); font-weight:700; }
+  html,body{margin:0;padding:0;background:#000;width:1920px;height:1080px;overflow:hidden;}
+  canvas{display:block;width:1920px;height:1080px;}
+  .overlay{position:fixed;inset:0;z-index:10;pointer-events:none;font-family:'Space Grotesk','PingFang SC',sans-serif;color:#f3f2ef;}
+  .meta{position:absolute;left:80px;top:50px;font-size:17px;letter-spacing:.14em;color:#8b8d96;}
+  .meta b{color:#2e5bff;font-weight:700;}
+  .line{position:absolute;left:80px;top:84px;width:160px;height:1px;background:rgba(255,255,255,.28);}
+  .right{position:absolute;right:80px;top:50px;font-size:14px;letter-spacing:.14em;color:#5c606c;}
+  #fade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:20;}
+</style>
+</head>
+<body>
+<div class="overlay">
+  <div class="meta"><b>AIY 27</b> / ENGINEKIT — DATA CHAPTERS</div>
+  <div class="line"></div>
+  <div class="right">REAL NUMBERS / 60 FPS</div>
+</div>
+<div id="fade"></div>
+<script type="importmap">
+{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
+</script>
+<script type="module" src="./src/data.js"></script>
+</body>
+</html>

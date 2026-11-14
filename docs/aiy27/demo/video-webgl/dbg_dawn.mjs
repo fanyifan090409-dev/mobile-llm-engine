@@ -1,0 +1,25 @@
+import { chromium } from 'playwright-core';
+const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox','--disable-gpu-sandbox','--window-size=1920,1080']});
+const page=await browser.newPage({viewport:{width:1920,height:1080},deviceScaleFactor:1});
+await page.addInitScript(()=>{window.__capture=true;});
+page.on('pageerror',e=>console.log('pageerror:',e.message));
+page.on('console',m=>{if(m.type()==='error') console.log('console:',m.text())});
+await page.goto('http://127.0.0.1:5199/dawn.html',{waitUntil:'load'});
+await page.waitForFunction('window.__ready === true',{timeout:60000});
+await page.evaluate(()=>{window.__seek(2);});
+await page.waitForTimeout(300);
+await page.evaluate(()=>{
+  const d=window.__dbg;
+  for(const l of d.leakLayers) l.visible=false;
+  for(const l of d.ambientLayers) l.visible=false;
+  for(const l of d.streamLines) l.visible=false;
+  d.shards.visible=false; for(const f of d.flares) f.visible=false;
+  d.screenSpill.visible=false; d.curtainGlow.visible=false;
+  window.__seek(2);
+});
+await page.waitForTimeout(300);
+await page.screenshot({path:'/tmp/dbg_no_particles.png'});
+await page.evaluate(()=>{ window.__dbg.curtainMat.emissive.set(0xffffff); window.__dbg.curtainMat.emissiveIntensity=1; window.__seek(2);});
+await page.waitForTimeout(300);
+await page.screenshot({path:'/tmp/dbg_curtain_emissive.png'});
+await browser.close();

@@ -1,0 +1,13 @@
+import { chromium } from 'playwright-core';
+const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox','--disable-gpu-sandbox','--window-size=1920,1080']});
+const page=await browser.newPage({viewport:{width:1920,height:1080},deviceScaleFactor:1});
+await page.addInitScript(()=>{window.__capture=true;});
+page.on('pageerror',e=>console.log('PAGEERROR:',e.message));
+page.on('console',m=>console.log('LOG',m.type(),m.text()));
+page.on('requestfailed',r=>console.log('REQFAIL',r.url(),r.failure()?.errorText));
+page.on('response',r=>{if(r.status()>=400)console.log('HTTP',r.status(),r.url())});
+await page.goto('http://127.0.0.1:5199/film.html',{waitUntil:'load'});
+await page.waitForTimeout(8000);
+console.log('ready', await page.evaluate(()=>window.__ready), 'seek', await page.evaluate(()=>typeof window.__seek));
+await page.screenshot({path:'/tmp/film_debug.png'});
+await browser.close();

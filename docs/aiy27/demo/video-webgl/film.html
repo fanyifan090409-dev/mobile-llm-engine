@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, initial-scale=1">
+<title>AIY 27 — EngineKit / 7:40 Film</title>
+<style>
+  @font-face{font-family:'Space Grotesk';src:url('./assets/fonts/SpaceGrotesk-Bold.ttf') format('truetype');font-weight:700;}
+  @font-face{font-family:'Space Grotesk';src:url('./assets/fonts/Inter-SemiBold.ttf') format('truetype');font-weight:500;}
+  html,body{margin:0;padding:0;background:#000;width:1920px;height:1080px;overflow:hidden;}
+  canvas{display:block;width:1920px;height:1080px;}
+  .layer{position:fixed;inset:0;pointer-events:none;}
+
+  #hud{z-index:15;color:#f3efe8;font-family:"Space Grotesk",sans-serif;}
+  .meta{position:absolute;left:80px;top:50px;font-size:15px;font-weight:500;letter-spacing:.16em;color:#8b8d96;}
+  .meta b{color:#c43a1c;font-weight:700;}
+  .hud-line{position:absolute;left:80px;top:84px;width:150px;height:1px;background:rgba(255,255,255,.22);}
+  #hud-ch{position:absolute;right:80px;top:50px;font-size:15px;letter-spacing:.2em;color:rgba(243,239,232,.55);}
+  #hud-ch b{font-weight:500;color:#f3efe8;}
+  .hud-foot{position:absolute;left:80px;bottom:46px;font-size:13px;letter-spacing:.16em;color:rgba(243,239,232,.5);text-shadow:0 2px 12px #000;}
+
+  .intro{position:absolute;left:120px;top:462px;width:1180px;font-family:"Songti SC","STSong","PingFang SC",serif;
+    font-size:58px;line-height:1.66;letter-spacing:.02em;color:#f3efe8;text-shadow:0 6px 40px rgba(0,0,0,.85);opacity:0;}
+  .intro em{font-style:normal;color:#d4522e;}
+  .intro small{display:block;margin-top:18px;font-family:"Hiragino Sans GB","PingFang SC",sans-serif;font-size:24px;color:#9a958d;letter-spacing:.08em;text-shadow:none;}
+
+  #chapter{position:absolute;left:110px;top:196px;width:800px;color:#f3efe8;opacity:0;will-change:opacity,transform;background:radial-gradient(680px 460px at 0% 44%, rgba(0,0,0,.58), rgba(0,0,0,0) 72%);padding:26px 30px 30px 0;text-shadow:0 3px 26px rgba(0,0,0,.55);}
+  #chapter .num{font-family:"Space Grotesk";font-weight:700;font-size:150px;line-height:.9;color:rgba(243,239,232,.16);}
+  #chapter .k{margin-top:16px;font-family:"Space Grotesk";font-weight:500;font-size:16px;letter-spacing:.2em;color:#d4522e;}
+  #chapter h2{margin:10px 0 12px;font-family:"Songti SC","STSong",serif;font-size:62px;font-weight:600;line-height:1.2;}
+  #chapter p{margin:0;font-family:"Hiragino Sans GB","PingFang SC",sans-serif;font-size:23px;color:#b9b3a7;letter-spacing:.02em;}
+
+  #cards{z-index:25;font-family:"Hiragino Sans GB","PingFang SC",sans-serif;}
+  .scard{position:absolute;background:#F5F1E8;color:#121212;padding:26px 30px 24px;
+    box-shadow:0 30px 80px rgba(0,0,0,.46);border-top:2px solid #C43A1C;opacity:0;will-change:transform,opacity;}
+  .scard .k{font-family:"Space Grotesk";font-weight:500;font-size:13px;letter-spacing:.18em;color:#C43A1C;}
+  .scard .t{margin-top:9px;font-family:"Songti SC","STSong",serif;font-size:32px;line-height:1.38;font-weight:600;}
+  .scard .s{margin-top:10px;font-size:16px;line-height:1.6;color:#5b5750;}
+  .scard .big{margin-top:4px;font-family:"Space Grotesk";font-weight:700;font-size:58px;line-height:1.08;letter-spacing:-.01em;}
+  .scard .row{display:flex;gap:12px;margin-top:18px;}
+  .scard .btn{padding:9px 18px;border:1px solid rgba(18,18,18,.28);font-size:15px;color:#3a3630;}
+  .scard .btn.on{background:#C43A1C;border-color:#C43A1C;color:#F5F1E8;}
+  .scard.chip{padding:18px 22px 16px;width:300px;}
+  .scard.chip .t{font-size:26px;}
+  .scard.warn{background:#FBF2D8;border-top-color:#D9A21B;}
+  .scard.warn .k{color:#A8760C;}
+  .scard.block{background:#1a0e0c;color:#f3e9df;border-top-color:#ff4a3d;}
+  .scard.block .k{color:#ff6a5a;}
+  .scard.block .s{color:#c8b6ac;}
+  .scard .stamp{position:absolute;right:20px;top:18px;border:3px solid #ff4a3d;color:#ff4a3d;
+    font-family:"Songti SC",serif;font-size:24px;font-weight:600;padding:6px 10px;transform:rotate(-9deg);letter-spacing:.08em;}
+  .scard.num .big{font-size:64px;}
+  .scard.team{padding:22px 26px;width:420px;}
+  .scard.team .name{font-family:"Songti SC",serif;font-size:30px;font-weight:600;}
+  .scard.team .role{margin-top:6px;font-family:"Space Grotesk";font-size:12px;letter-spacing:.16em;color:#C43A1C;}
+  .scard.team .line{margin-top:8px;font-size:15px;color:#5b5750;}
+
+  .pos-tr{right:140px;top:150px;width:360px;}
+  .pos-rw{right:120px;top:268px;width:520px;}
+  .pos-chip1{right:150px;top:190px;}
+  .pos-chip2{right:150px;top:336px;}
+  .pos-chip3{right:150px;top:482px;}
+  .pos-num{right:130px;top:612px;width:470px;}
+  .pos-team1{right:130px;top:176px;}
+  .pos-team2{right:130px;top:346px;}
+  .pos-team3{right:130px;top:516px;}
+
+  #stack{position:absolute;right:140px;top:170px;width:520px;opacity:0;color:#f3efe8;font-family:"Space Grotesk";}
+  .stack-row{display:flex;align-items:baseline;gap:16px;padding:17px 0;border-bottom:1px solid rgba(243,239,232,.18);opacity:0;}
+  .stack-row i{font-style:normal;font-size:12px;letter-spacing:.14em;color:#d4522e;}
+  .stack-row b{font-size:30px;font-weight:500;}
+  .stack-row span{margin-left:auto;font-family:"Hiragino Sans GB","PingFang SC",sans-serif;font-size:14px;color:#b9b3a7;}
+
+  #panel{position:absolute;left:110px;top:250px;width:760px;padding:54px 58px 50px;background:linear-gradient(165deg,#F8F4EC 0%,#F0EBE1 62%,#EAE4D9 100%);
+    color:#121212;box-shadow:0 40px 90px rgba(0,0,0,.34),inset 0 0 0 1px rgba(18,18,18,.06);transform:translateY(40px);opacity:0;
+    font-family:"Hiragino Sans GB","PingFang SC",sans-serif;}
+  #panel .kicker{font-family:"Space Grotesk";font-size:18px;letter-spacing:.18em;color:#c43a1c;}
+  #panel h1{margin:18px 0 10px;font-family:"Songti SC","STSong",serif;font-size:92px;line-height:1.12;font-weight:600;letter-spacing:.01em;}
+  #panel p{margin:0;font-size:28px;line-height:1.6;color:#4a4640;}
+  #panel .en{margin-top:30px;font-family:"Space Grotesk";font-size:26px;letter-spacing:.06em;color:#121212;}
+
+  #paper{position:fixed;inset:0;z-index:40;background:#F2EEE6;color:#121212;opacity:0;display:none;
+    font-family:"Hiragino Sans GB","PingFang SC",sans-serif;}
+  #paper::before{content:'';position:absolute;inset:0;
+    background:radial-gradient(900px 760px at 84% 8%, rgba(255,210,154,.42), rgba(255,210,154,0) 62%),
+               radial-gradient(700px 600px at 4% 96%, rgba(70,120,200,.06), rgba(70,120,200,0) 65%);}
+  #paper .frame{position:absolute;inset:32px;border:1px solid rgba(18,18,18,.14);}
+  .p-top{position:absolute;left:110px;right:100px;top:56px;display:flex;justify-content:space-between;
+    font-family:"Space Grotesk";font-size:14px;letter-spacing:.18em;color:#6b655a;}
+  .p-top b{color:#C43A1C;font-weight:700;}
+  .p-left{position:absolute;left:110px;top:196px;width:740px;}
+  .p-num{font-family:"Space Grotesk";font-weight:700;font-size:190px;line-height:.86;color:rgba(18,18,18,.10);}
+  .p-kicker{margin-top:22px;font-family:"Space Grotesk";font-weight:500;font-size:16px;letter-spacing:.2em;color:#C43A1C;opacity:0;}
+  .p-title{margin:12px 0 16px;font-family:"Songti SC","STSong",serif;font-size:66px;font-weight:600;line-height:1.18;opacity:0;}
+  .p-body{font-size:25px;line-height:1.72;color:#4a4640;max-width:700px;opacity:0;}
+  .p-src{margin-top:54px;font-size:15px;color:#8b8579;opacity:0;}
+  .p-card-wrap{position:absolute;right:100px;top:96px;width:700px;height:933px;}
+  .p-card-wrap img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;
+    box-shadow:0 50px 110px rgba(0,0,0,.22);transform-origin:50% 50%;}
+  #p-img-a{opacity:0;}
+  .p-bottom{position:absolute;left:110px;right:100px;bottom:58px;display:flex;align-items:center;gap:26px;
+    font-family:"Space Grotesk";font-size:13px;letter-spacing:.14em;color:#6b655a;}
+  .p-bar{flex:1;height:1px;background:rgba(18,18,18,.16);position:relative;}
+  #p-bar-fill{position:absolute;left:0;top:-1px;height:3px;background:#C43A1C;width:0;}
+
+  #flash{position:fixed;inset:0;background:#F2EEE6;opacity:0;z-index:60;pointer-events:none;}
+  #fade{position:fixed;inset:0;background:#000;opacity:1;z-index:70;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="hud" class="layer">
+  <div class="meta"><b>AIY 27</b> / ENGINEKIT</div>
+  <div class="hud-line"></div>
+  <div id="hud-ch"><b>PROLOGUE</b></div>
+  <div class="hud-foot">LOCAL INFERENCE ENGINE · DATA STAYS ON DEVICE</div>
+</div>
+
+<div id="chapter" class="layer">
+  <div class="num" id="ch-num">02</div>
+  <div class="k" id="ch-kicker">CORE LOOP</div>
+  <h2 id="ch-title">飞行模式下的完整闭环</h2>
+  <p id="ch-body">语音 → 确认 → 写入 → 回读 → 数学</p>
+</div>
+
+<div id="intro" class="layer">
+  <div id="l1" class="intro">每一次云端对话，<br>数据都在离开你的手机。</div>
+  <div id="l2" class="intro" style="opacity:0">上传、存储、再训练——<br>你<em>确定</em>它去了哪里？</div>
+  <div id="l3" class="intro" style="opacity:0">如果 AI 不用离开<br><em>这台手机</em>呢？</div>
+  <div id="panel">
+    <div class="kicker">ENGINEKIT / LOCAL AI</div>
+    <h1>把 AI<br>装进口袋</h1>
+    <p>本地推理 · 数据不出设备<br>飞行模式下，也能把事办完。</p>
+    <div class="en">EngineKit</div>
+  </div>
+</div>
+
+<div id="cards" class="layer"></div>
+
+<div id="stack"></div>
+
+<div id="paper">
+  <div class="frame"></div>
+  <div class="p-top"><span><b>AIY 27</b> / ENGINEKIT</span><span id="p-top-r">DATA CHAPTER 01 / 05</span></div>
+  <div class="p-left">
+    <div class="p-num" id="p-num">01</div>
+    <div class="p-kicker" id="p-kicker">TRAIN / 01</div>
+    <div class="p-title" id="p-title">先把模型喂饱</div>
+    <div class="p-body" id="p-body"></div>
+    <div class="p-src" id="p-src"></div>
+  </div>
+  <div class="p-card-wrap">
+    <img id="p-img-a" alt="">
+    <img id="p-img-b" alt="">
+  </div>
+  <div class="p-bottom">
+    <span>DATA / 2026-11</span>
+    <div class="p-bar"><i id="p-bar-fill"></i></div>
+    <span id="p-time">00:45 — 01:45</span>
+  </div>
+</div>
+
+<div id="flash"></div>
+<div id="fade"></div>
+
+<script type="importmap">
+{"imports":{"three":"/node_modules/three/build/three.module.js","three/addons/":"/node_modules/three/examples/jsm/"}}
+</script>
+<script type="module" src="./src/film.js"></script>
+</body>
+</html>

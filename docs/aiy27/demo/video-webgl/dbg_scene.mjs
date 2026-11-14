@@ -1,0 +1,22 @@
+import { chromium } from 'playwright-core';
+const browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true,args:['--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox','--disable-gpu-sandbox','--window-size=1920,1080']});
+const page=await browser.newPage({viewport:{width:1920,height:1080},deviceScaleFactor:1});
+await page.addInitScript(()=>{window.__capture=true;});
+await page.goto('http://127.0.0.1:5199/film.html',{waitUntil:'load'});
+await page.waitForFunction('window.__ready === true',null,{timeout:60000});
+await page.evaluate(()=>{
+  const d=window.__dbg;
+  for(const l of [d.moon,d.practical,d.coldEdge,d.frontFill,d.phoneLight,d.blueLight]) l.intensity=0;
+  d.curtainMat.emissive.set(0x000000);
+  d.skyMat.color.set(0x000000);
+  window.__seek(2);
+});
+await page.waitForTimeout(200);
+await page.screenshot({path:'/tmp/dbg_lights0.png'});
+await page.evaluate(()=>{window.__dbg.curtainL.visible=false;window.__dbg.curtainR.visible=false;window.__seek(2);});
+await page.waitForTimeout(200);
+await page.screenshot({path:'/tmp/dbg_nocurtain.png'});
+await page.evaluate(()=>{window.__dbg.ceiling.visible=false;window.__dbg.sky.visible=false;window.__seek(2);});
+await page.waitForTimeout(200);
+await page.screenshot({path:'/tmp/dbg_nosky.png'});
+await browser.close();

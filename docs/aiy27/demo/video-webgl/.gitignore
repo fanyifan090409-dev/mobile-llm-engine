@@ -1,0 +1,19 @@
+# 生成物与大文件不入库（脚本可重跑；成片走本地/Release 分发）
+node_modules/
+__pycache__/
+frames/
+data_frames/
+dawn_frames/
+film_frames/
+open_v2/
+open_v1poster/
+data_stills/
+dawn_stills/
+film_stills/
+audio/
+*.mp4
+*.wav
+*.m4a
+assets/blender/
+*.blend
+*.blend1
