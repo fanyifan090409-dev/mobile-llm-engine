@@ -17,3 +17,6 @@ audio/
 assets/blender/
 *.blend
 *.blend1
+
+# 合片/渲染日志（本地证据，不入库）
+*.log
