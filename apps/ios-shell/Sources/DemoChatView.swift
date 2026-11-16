@@ -445,12 +445,25 @@ final class DemoModel {
         return flagIsGo(docs.appendingPathComponent("bench.run"))
     }
 
+    // 持续解码热探针：Documents/thermal.run 内容为 go 时，启动后连跑 10 分钟并落 CSV
+    static var thermalRequested: Bool {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return flagIsGo(docs.appendingPathComponent("thermal.run"))
+    }
+
     static func flagIsGo(_ url: URL) -> Bool {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
         return text.trimmingCharacters(in: .whitespacesAndNewlines) == "go"
     }
 
     func loadModel() async {
+        // 确定性槽位修复调试开关：Documents/slots.on 内容为 on 时开启（真机 A/B 用）
+        let docsForFlags = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let slotsText = (try? String(contentsOf: docsForFlags.appendingPathComponent("slots.on"),
+                                     encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        SlotResolver.isEnabled = (slotsText == "on")
+        log.log("确定性槽位：\(SlotResolver.isEnabled ? "on" : "off")")
         // llama.cpp 内部日志（load 时打印 EOG token 列表等）转发进壳日志——真机排障唯一通道
         CLLaMABackend.logHook = { line in
             DispatchQueue.main.async { AppLog.shared.log("llama: \(line)") }
@@ -467,7 +480,7 @@ final class DemoModel {
         log.log("开始装载模型…")
 
         // 自动回归/跑分强制单模型，保证口径可比；用户开关状态保留，下次正常启动恢复
-        let automatic = Self.harnessRequested || Self.benchRequested
+        let automatic = Self.harnessRequested || Self.benchRequested || Self.thermalRequested
         let pair = Self.multiModelPair()
         if multiModelEnabled && pair == nil {
             multiModelEnabled = false
@@ -512,6 +525,9 @@ final class DemoModel {
             } else if Self.flagIsGo(docs.appendingPathComponent("bench.run")) {
                 log.log("检测到 bench.run=go：进入自动跑分模式")
                 Task { await self.runBench() }
+            } else if Self.flagIsGo(docs.appendingPathComponent("thermal.run")) {
+                log.log("检测到 thermal.run=go：进入持续解码热探针模式")
+                Task { await self.runThermal() }
             } else if !UserDefaults.standard.bool(forKey: "benchmarkDone") {
                 log.log("首次启动：自动跑分并给出推荐配置")
                 Task { await self.runOnboardingBenchmark() }
@@ -1092,6 +1108,79 @@ final class DemoModel {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    // 持续解码热探针：10 分钟连发 1024-token 逐月长文，逐轮落 CSV（时间/速度/热状态/电量/内存）
+    private func runThermal() async {
+        UIApplication.shared.isIdleTimerDisabled = true
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let csvURL = docs.appendingPathComponent("thermal.csv")
+        let doneURL = docs.appendingPathComponent("thermal.done")
+        try? FileManager.default.removeItem(at: doneURL)
+        var rows = ["ts_ms,round,decode_tps,prefill_tps,tokens,thermal,battery,battery_state,lowpower,avail_mb,peak_mb"]
+        try? rows.joined(separator: "\n").write(to: csvURL, atomically: true, encoding: .utf8)
+        log.log("THERMAL-START（持续解码 10 分钟，模型 \(currentModelURL?.lastPathComponent ?? "?")）")
+        let start = Date()
+        var round = 0
+        var consecutiveFailures = 0
+        while Date().timeIntervalSince(start) < 600 {
+            if UIApplication.shared.applicationState != .active {
+                log.log("THERMAL-ABORT：App 不在前台，停止（后台 Metal 禁 GPU）")
+                break
+            }
+            if UIDevice.current.batteryLevel >= 0 && UIDevice.current.batteryLevel < 0.15 {
+                log.log("THERMAL 电量低于 15%，提前停止")
+                break
+            }
+            round += 1
+            var tokens = 0
+            var decode = 0.0, prefill = 0.0, peak = 0
+            var failed = false
+            do {
+                for try await event in engine.generate(GenerationRequest(
+                    messages: [Message(role: "user", content: "请从1月到12月，逐月介绍该月的传统节日和习俗，每月至少100字，不要提前结束。")],
+                    maxTokens: 1024, temperature: 0.7, speed: .balanced, tools: nil)) {
+                    switch event {
+                    case .token:
+                        tokens += 1
+                    case .stats(let s):
+                        decode = s.tokensPerSecond
+                        prefill = s.promptTokensPerSecond
+                        peak = s.peakMemoryMB
+                    default:
+                        break
+                    }
+                }
+            } catch {
+                failed = true
+                log.log("THERMAL 轮次 \(round) 失败：\(error)")
+            }
+            if failed {
+                consecutiveFailures += 1
+                if consecutiveFailures >= 5 {
+                    log.log("THERMAL-ABORT：连续 \(consecutiveFailures) 轮解码失败，停止（检查 App 是否在前台/未锁屏）")
+                    break
+                }
+            } else {
+                consecutiveFailures = 0
+            }
+            let thermal = ProcessInfo.processInfo.thermalState.rawValue
+            let battery = Double(UIDevice.current.batteryLevel)
+            let state = Int(UIDevice.current.batteryState.rawValue)
+            let lowpower = ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0
+            let avail = Int(os_proc_available_memory() / 1_000_000)
+            let ms = Int(Date().timeIntervalSince1970 * 1000)
+            // ms 是 64 位，不能用 %d（32 位截断成负数）；其余字段仍用格式化
+            let row = "\(ms),\(round),\(String(format: "%.2f", decode)),\(String(format: "%.2f", prefill)),\(tokens),\(thermal),\(String(format: "%.2f", battery)),\(state),\(lowpower),\(avail),\(peak)"
+            rows.append(row)
+            try? rows.joined(separator: "\n").write(to: csvURL, atomically: true, encoding: .utf8)
+            log.log(String(format: "THERMAL 轮次 %d：%.1f tok/s | 预填充 %.1f | 热 %d | 电量 %.2f | 可用 %d MB | 峰值 %d MB",
+                           round, decode, prefill, thermal, battery, avail, peak))
+        }
+        try? "done".write(to: doneURL, atomically: true, encoding: .utf8)
+        log.log("THERMAL-DONE：\(round) 轮，CSV 已落盘")
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
     // 场景回归套件：逐条独立会话跑断言，结果落盘 harness-results.jsonl，UI 收尾显示汇总
     private func runHarness() async {
         UIApplication.shared.isIdleTimerDisabled = true
@@ -1167,7 +1256,7 @@ final class DemoModel {
     private static func findModel() -> URL? {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         // 演示模式优先用户选择的档位；自动模式（harness/bench）忽略，保证回归/跑分数据可比
-        if !(harnessRequested || benchRequested),
+        if !(harnessRequested || benchRequested || thermalRequested),
            let chosen = UserDefaults.standard.string(forKey: "modelFile"),
            !chosen.isEmpty,
            let chosenURL = url(forModelFile: chosen) {
