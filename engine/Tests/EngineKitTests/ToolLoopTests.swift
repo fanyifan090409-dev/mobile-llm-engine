@@ -72,6 +72,26 @@ struct ToolLoopTests {
         #expect(json?["event_id"] as? String == "evt_echo")
     }
 
+    @Test("确定性槽位：日期由规则覆盖，模型只填标题")
+    func deterministicSlotOverride() async {
+        let tool = EchoTool(spec: calendarSpec())
+        let text = toolCallText(#"{"name": "add_calendar_event", "arguments": {"title": "会议", "start_time": "2026-01-01 15:00", "end_time": "2026-01-01 16:00"}}"#)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai")!
+        let now = cal.date(from: DateComponents(year: 2026, month: 11, day: 16, hour: 8))!
+        let outcome = await ToolLoop.process(
+            accumulated: text, tools: [tool], round: 1, validationFailures: 0,
+            timeout: nil, userText: "明天下午三点开会", enableSlots: true, now: now)
+        guard case .feedback(_, let event) = outcome else {
+            Issue.record("应回填工具结果")
+            return
+        }
+        #expect(event.status == .executed)
+        #expect(event.arguments["start_time"] == "2026-11-17 15:00")
+        #expect(event.arguments["end_time"] == "2026-11-17 16:00")
+        #expect(event.arguments["title"] == "会议")
+    }
+
     @Test("缺参失败回填：校验失败不执行，回填 error JSON + rejected 事件")
     func missingParameterFeedback() async {
         let tool = EchoTool(spec: calendarSpec())

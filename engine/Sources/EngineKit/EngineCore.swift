@@ -165,7 +165,9 @@ public final class EngineCore: LocalEngine {
                 if toolMode && (accumulated.contains("</tool_call>") || accumulated.contains("\"arguments\"")) {
                     let outcome = Self.awaitToolLoop(
                         accumulated: accumulated, tools: activeTools,
-                        round: toolRounds + 1, validationFailures: validationFailures)
+                        round: toolRounds + 1, validationFailures: validationFailures,
+                        userText: req.messages.last(where: { $0.role == "user" })?.content,
+                        enableSlots: req.deterministicSlots, now: Date())
                     switch outcome {
                     case .noToolCall:
                         break  // 没解析出完整调用（含误报），继续生成
@@ -210,7 +212,8 @@ public final class EngineCore: LocalEngine {
     /// 用信号量把队列线程钉到工具执行完成——工具执行（含确认弹窗等待）期间队列本就无事可做，
     /// 阻塞可接受；unload 的 queue.sync 会自然等在这里，不会抢跑释放。
     private static func awaitToolLoop(
-        accumulated: String, tools: [LocalTool], round: Int, validationFailures: Int
+        accumulated: String, tools: [LocalTool], round: Int, validationFailures: Int,
+        userText: String?, enableSlots: Bool, now: Date
     ) -> ToolLoop.TurnOutcome {
         let sem = DispatchSemaphore(value: 0)
         var outcome: ToolLoop.TurnOutcome = .noToolCall
@@ -219,7 +222,7 @@ public final class EngineCore: LocalEngine {
             let o = await ToolLoop.process(
                 accumulated: accumulated, tools: tools,
                 round: round, validationFailures: validationFailures,
-                timeout: nil)
+                timeout: nil, userText: userText, enableSlots: enableSlots, now: now)
             outcome = o
             sem.signal()
         }

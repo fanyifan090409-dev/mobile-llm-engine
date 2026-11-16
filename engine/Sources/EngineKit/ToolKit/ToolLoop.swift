@@ -34,7 +34,10 @@ public enum ToolLoop {
         tools: [LocalTool],
         round: Int,
         validationFailures: Int,
-        timeout: Double? = 5.0
+        timeout: Double? = 5.0,
+        userText: String? = nil,
+        enableSlots: Bool? = nil,
+        now: Date = Date()
     ) async -> TurnOutcome {
         guard round <= maxRounds else { return .stop }
         guard validationFailures < maxValidationFailures else { return .stop }
@@ -53,9 +56,19 @@ public enum ToolLoop {
             return .feedback(content: Self.errorJSON("没有名为 \(parsed.name) 的工具，无法执行", style: style), event: event)
         }
 
+        // 确定性槽位修复：用户原句里的日期/时刻由规则算，覆盖模型参数里的对应槽位。
+        // 只对日历/提醒生效；未命中/多候选时 resolve 返回 nil，保持模型原值。
+        var callArguments = parsed.arguments
+        if (enableSlots ?? SlotResolver.isEnabled),
+           ["add_calendar_event", "set_reminder"].contains(parsed.name),
+           let userText,
+           let resolved = SlotResolver.resolve(userText, now: now) {
+            callArguments = SlotResolver.apply(to: callArguments, toolName: parsed.name, resolved: resolved)
+        }
+
         // schema 校验（必填/类型/正则）
         let validated: [String: String]
-        switch ToolCallValidator.validate(spec: tool.spec, arguments: parsed.arguments) {
+        switch ToolCallValidator.validate(spec: tool.spec, arguments: callArguments) {
         case .success(let args):
             validated = args
         case .failure(let err):

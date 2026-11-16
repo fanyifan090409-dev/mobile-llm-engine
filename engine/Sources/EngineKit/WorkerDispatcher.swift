@@ -13,12 +13,18 @@ public struct WorkerToolCall: Sendable {
     public let toolName: String
     public let arguments: [String: String]
     public let rawText: String
+    /// 槽位解析命中的规则（nil = 未覆盖）；originalArguments 保留覆盖前参数，审计用
+    public let slotRule: String?
+    public let originalArguments: [String: String]?
 
-    public init(worker: String, toolName: String, arguments: [String: String], rawText: String) {
+    public init(worker: String, toolName: String, arguments: [String: String], rawText: String,
+                slotRule: String? = nil, originalArguments: [String: String]? = nil) {
         self.worker = worker
         self.toolName = toolName
         self.arguments = arguments
         self.rawText = rawText
+        self.slotRule = slotRule
+        self.originalArguments = originalArguments
     }
 }
 
@@ -56,7 +62,8 @@ public actor WorkerDispatcher {
     }
 
     public func dispatch(worker: String, task: String, now: Date = Date(),
-                         onStage: (@Sendable (DispatchStage) -> Void)? = nil) async throws -> WorkerToolCall {
+                         onStage: (@Sendable (DispatchStage) -> Void)? = nil,
+                         enableSlots: Bool? = nil) async throws -> WorkerToolCall {
         guard let profile = profiles[worker] else {
             throw WorkerDispatcherError.unknownWorker(worker)
         }
@@ -81,10 +88,23 @@ public actor WorkerDispatcher {
         guard let parsed = ToolCallParser.parseCall(from: output) else {
             throw WorkerDispatcherError.noToolCall(output)
         }
-        let arguments = Self.stringify(parsed.arguments)
+        // 确定性槽位修复：日期/时刻由规则计算，模型只保留标题/地点等语言槽。
+        // 只对日历/提醒生效；未命中/多候选时 resolve 返回 nil，保持模型原值。
+        var callArguments = parsed.arguments
+        var slotRule: String?
+        var originalArguments: [String: String]?
+        if (enableSlots ?? SlotResolver.isEnabled),
+           ["add_calendar_event", "set_reminder"].contains(parsed.name),
+           let resolved = SlotResolver.resolve(task, now: now) {
+            originalArguments = Self.stringify(callArguments)
+            callArguments = SlotResolver.apply(to: callArguments, toolName: parsed.name, resolved: resolved)
+            slotRule = resolved.rule
+        }
+        let arguments = Self.stringify(callArguments)
         onStage?(.workerOutput(worker: worker, toolName: parsed.name, arguments: arguments))
         return WorkerToolCall(worker: worker, toolName: parsed.name,
-                              arguments: arguments, rawText: output)
+                              arguments: arguments, rawText: output,
+                              slotRule: slotRule, originalArguments: originalArguments)
     }
 
     public func unloadAll() {
