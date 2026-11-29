@@ -4,7 +4,9 @@ import SwiftUI
 // 设计契约见 docs/plans/AIY27-iOS演示壳.md
 struct ContentView: View {
     var body: some View {
-        if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-voicePOC") }) {
+        if ProcessInfo.processInfo.arguments.contains("-frqReviewDemo") {
+            FRQReviewQueueView()
+        } else if ProcessInfo.processInfo.arguments.contains(where: { $0.hasPrefix("-voicePOC") }) {
             VoicePOCView()
         } else {
             DemoChatView()

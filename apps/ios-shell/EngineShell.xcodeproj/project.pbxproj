@@ -38,6 +38,7 @@
 		CC0000000000000000000006 /* onnxruntime-ios in Frameworks */ = {isa = PBXBuildFile; productRef = CC0000000000000000000005 /* onnxruntime-ios */; };
 		AB0000000000000000000031 /* FormulaOCRProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000032 /* FormulaOCRProbe.swift */; };
 		AB000000000000000000002F /* formula-selftest.png in Resources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000030 /* formula-selftest.png */; };
+		FA0000000000000000000001 /* FRQReviewQueueView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA0000000000000000000002 /* FRQReviewQueueView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -73,6 +74,7 @@
 		AB000000000000000000002E /* onnxruntime-headers */ = {isa = PBXFileReference; lastKnownFileType = folder; path = "onnxruntime-headers"; sourceTree = "<group>"; };
 		AB0000000000000000000032 /* FormulaOCRProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FormulaOCRProbe.swift; sourceTree = "<group>"; };
 		AB0000000000000000000030 /* formula-selftest.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "formula-selftest.png"; sourceTree = "<group>"; };
+		FA0000000000000000000002 /* FRQReviewQueueView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FRQReviewQueueView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -125,6 +127,7 @@
 				AA000000000000000000000B /* ContentView.swift */,
 				AA000000000000000000000C /* AppLog.swift */,
 				AA0000000000000000000053 /* DemoChatView.swift */,
+				FA0000000000000000000002 /* FRQReviewQueueView.swift */,
 				AA0000000000000000000054 /* CalendarTool.swift */,
 				AA0000000000000000000056 /* ReminderTool.swift */,
 				AA0000000000000000000058 /* DemoHarness.swift */,
@@ -245,6 +248,7 @@
 				AA0000000000000000000002 /* ContentView.swift in Sources */,
 				AA0000000000000000000003 /* AppLog.swift in Sources */,
 				AA0000000000000000000051 /* DemoChatView.swift in Sources */,
+				FA0000000000000000000001 /* FRQReviewQueueView.swift in Sources */,
 				AA0000000000000000000052 /* CalendarTool.swift in Sources */,
 				AA0000000000000000000055 /* ReminderTool.swift in Sources */,
 				AA0000000000000000000057 /* DemoHarness.swift in Sources */,
