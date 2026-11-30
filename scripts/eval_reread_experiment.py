@@ -49,7 +49,9 @@ def verify_candidate(spec: dict, candidate: str):
     tol = spec.get("tolerance", {}).get("abs", 5e-4)
     if kind == "symbolic":
         return rv.verify_symbolic(normalize_symbolic_candidate(candidate),
-                                  spec["expected"]["value"])
+                                  spec["expected"]["value"],
+                                  mode=spec.get("mode", "exact"),
+                                  basis=spec.get("basis", "x"))
     if kind == "numeric":
         return rv.verify_numeric(normalize_numeric_candidate(candidate),
                                  spec["expected"]["value"], tol_abs=tol)

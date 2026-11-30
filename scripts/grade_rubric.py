@@ -103,7 +103,9 @@ def verify_claim(unit, candidate: str) -> rv.Verdict:
         tol = unit.get("tolerance") or {}
         return rv.verify_symbolic(candidate, unit["expected"]["value"],
                                   tol_abs=float(tol.get("abs", 1e-9)),
-                                  tol_rel=float(tol.get("rel", 1e-6)))
+                                  tol_rel=float(tol.get("rel", 1e-6)),
+                                  mode=unit.get("mode", "exact"),
+                                  basis=unit.get("basis", "x"))
     if kind == "shape":
         return rv.verify_shape(candidate, unit["pattern"])
     if kind == "equation_value":

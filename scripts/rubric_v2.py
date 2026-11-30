@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import sympy as sp
+
 from rubric_verifiers import PatternError, build_pattern, parse_bound, parse_expr
 
 KINDS = {"numeric", "symbolic", "shape", "interval", "justification", "manual",
@@ -61,6 +63,23 @@ def _unit_errors(unit: dict[str, Any]) -> list[str]:
                     errors.append(f"{unit_id}: tolerance.abs 必须是非负数")
                 if "rel" in tolerance and (not _is_number(tolerance["rel"]) or float(tolerance["rel"]) < 0):
                     errors.append(f"{unit_id}: tolerance.rel 必须是非负数")
+        if kind == "symbolic":
+            mode = unit.get("mode", "exact")
+            if mode not in ("exact", "subset"):
+                errors.append(f"{unit_id}: symbolic.mode 非法 {mode!r}")
+            if mode == "subset":
+                basis = unit.get("basis", "x")
+                basis_expr, basis_err = parse_expr(basis)
+                if basis_expr is None:
+                    errors.append(f"{unit_id}: subset.basis 不可解析（{basis_err}）")
+                elif len(basis_expr.free_symbols) != 1:
+                    errors.append(f"{unit_id}: subset.basis 必须是单变量一次式")
+                else:
+                    try:
+                        if sp.Poly(basis_expr, next(iter(basis_expr.free_symbols))).degree() != 1:
+                            errors.append(f"{unit_id}: subset.basis 必须是一次式")
+                    except sp.PolynomialError:
+                        errors.append(f"{unit_id}: subset.basis 不是多项式")
     elif kind == "shape":
         pattern = unit.get("pattern")
         if not isinstance(pattern, str) or not pattern.strip():

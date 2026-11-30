@@ -23,6 +23,12 @@ from typing import Any
 
 import sympy as sp
 from sympy.parsing.latex import parse_latex
+from sympy.parsing.sympy_parser import (
+    convert_xor,
+    implicit_multiplication_application,
+    parse_expr as parse_plain_expr,
+    standard_transformations,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from latex_cas_grader import latex_expr
@@ -65,6 +71,22 @@ def _plausible(raw: str, expr) -> bool:
     return True
 
 
+_PLAIN_TRANSFORMS = standard_transformations + (
+    convert_xor, implicit_multiplication_application)
+_PLAIN_CHARS = re.compile(r"^[0-9A-Za-z_+\-*/^().!,\s√π]+$")
+
+
+def _plain_expr(text: str):
+    """parse_latex 依赖 antlr4；缺库时对纯文本表达式退回 sympy 解析器。"""
+    if not _PLAIN_CHARS.match(text) or re.search(r"\d\s+\d", text):
+        return None
+    try:
+        expr = parse_plain_expr(text, transformations=_PLAIN_TRANSFORMS)
+    except Exception:
+        return None
+    return expr if isinstance(expr, sp.Expr) else None
+
+
 def parse_expr(text: Any):
     """学生/标准表达式 -> SymPy；返回 (expr, error)。不抛异常。"""
     if text is None:
@@ -100,15 +122,17 @@ def parse_expr(text: Any):
             # parse_latex 可能把 \pi 解析成同名 Symbol，归一化回常数 π
             expr = expr.subs(sp.Symbol("pi"), sp.pi)
             return expr, None
+    for candidate in variants:
+        expr = _plain_expr(candidate)
+        if expr is not None and _plausible(candidate, expr):
+            expr = expr.subs(sp.Symbol("pi"), sp.pi)
+            return expr, None
     # 单位尾巴：12.305 厘米/秒 -> 12.305；只在数字开头紧跟中文/单位时启用
     match = re.match(r"^\s*([-+]?\d+(?:\.\d+)?)\s*(?:[\u4e00-\u9fff°%]|$)", raw)
     if match:
-        try:
-            expr = parse_latex(latex_expr(match.group(1)))
-            if expr is not None:
-                return expr, None
-        except Exception:
-            pass
+        expr = _plain_expr(match.group(1))
+        if expr is not None:
+            return expr, None
     return None, f"无法解析：{raw[:60]}"
 
 
@@ -151,8 +175,22 @@ def _decimal_comma_variant(student_text, expected_text) -> str | None:
     return f"{integer_part}.{match.group(2)}{match.group(3) or ''}"
 
 
+def _stated_value(text: str):
+    """从 `... at t = 2.154` / `when x = 3` 这类作答行里取出被明确指出的值。"""
+    match = re.search(r"(?:at|when)\s+[A-Za-z]\s*=\s*([-+]?\d+(?:\.\d+)?)", str(text))
+    return match.group(1) if match else None
+
+
 def verify_numeric(student_text, expected_text, tol_abs=5e-4, tol_rel=0.0) -> Verdict:
     original_text = str(student_text)
+    stated = _stated_value(original_text)
+    if stated and stated != original_text.strip():
+        retry = verify_numeric(stated, expected_text, tol_abs=tol_abs, tol_rel=tol_rel)
+        if retry.outcome == "verified":
+            retry.cert["method"] = "stated_at"
+            retry.cert["original"] = original_text[:80]
+            retry.detail = "从作答行中提取明确指出的值后数值一致"
+            return retry
     student, err = parse_expr(student_text)
     if student is None:
         variant = _decimal_comma_variant(original_text, expected_text)
@@ -203,7 +241,65 @@ def _sample_points(symbols, count=8):
     return points
 
 
-def verify_symbolic(student_text, expected_text, tol_abs=1e-9, tol_rel=1e-6) -> Verdict:
+def _verify_symbolic_subset(student_text, expected_text, basis_text) -> Verdict:
+    """检查 expected 的每一项是否都出现在 candidate 中；允许 candidate 有多余项。
+
+    用于 Taylor「前两项 / 剩余项」这类评分点：学生写完整多项式时，
+    对应子项仍然可以得分；basis 指定多项式展开的基，如 x 或 x-1。
+    """
+    rhs = str(student_text)
+    if "=" in rhs:
+        rhs = rhs.rsplit("=", 1)[1].strip()
+    student, err = parse_expr(rhs)
+    if student is None:
+        student, err = parse_expr(student_text)
+    if student is None:
+        return Verdict("unknown", "symbolic", f"学生表达式解析失败：{err}",
+                       {"raw": str(student_text)[:80]})
+    expected, err = parse_expr(expected_text)
+    if expected is None:
+        return Verdict("unknown", "symbolic", f"标准值解析失败：{err}", {})
+    symbols = expected.free_symbols | student.free_symbols
+    if len(symbols) != 1:
+        return Verdict("unknown", "symbolic", "子项验证只支持单变量多项式", {})
+    x = next(iter(symbols))
+    basis, err = parse_expr(basis_text)
+    if basis is None or basis.free_symbols != {x}:
+        return Verdict("unknown", "symbolic", f"基不可解析：{err or basis_text}", {})
+    try:
+        linear = sp.Poly(basis, x)
+    except sp.PolynomialError:
+        return Verdict("unknown", "symbolic", "基不是多项式", {})
+    if linear.degree() != 1:
+        return Verdict("unknown", "symbolic", "基必须是一次式", {})
+    a = linear.coeff_monomial(x)
+    b = linear.coeff_monomial(1)
+    u = sp.Dummy("u")
+    sub = {x: (u - b) / a}
+    try:
+        expected_poly = sp.Poly(sp.expand(expected.subs(sub)), u)
+        student_poly = sp.Poly(sp.expand(student.subs(sub)), u)
+    except sp.PolynomialError:
+        return Verdict("unknown", "symbolic", "表达式不是指定基下的多项式", {})
+    matched = 0
+    for monom, coeff in expected_poly.terms():
+        power = monom[0]
+        candidate_coeff = student_poly.coeff_monomial(u ** power)
+        if sp.simplify(coeff - candidate_coeff) != 0:
+            cert = {"method": "subset_terms", "basis": basis_text, "power": power,
+                    "expected": str(coeff), "student": str(candidate_coeff)}
+            return Verdict("refuted", "symbolic",
+                           f"子项不一致：{basis_text} 的 {power} 次项", cert)
+        matched += 1
+    return Verdict("verified", "symbolic",
+                   f"包含全部 {matched} 个目标子项（基 {basis_text}）",
+                   {"method": "subset_terms", "basis": basis_text, "matched": matched})
+
+
+def verify_symbolic(student_text, expected_text, tol_abs=1e-9, tol_rel=1e-6,
+                    mode="exact", basis="x") -> Verdict:
+    if mode == "subset":
+        return _verify_symbolic_subset(student_text, expected_text, basis)
     student, err = parse_expr(student_text)
     if student is None:
         return Verdict("unknown", "symbolic", f"学生表达式解析失败：{err}",

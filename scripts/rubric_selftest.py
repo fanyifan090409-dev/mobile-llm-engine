@@ -38,13 +38,34 @@ def run_verifier_cases():
     expect("numeric/decimal-comma", rv.verify_numeric("8,25", "8.25", 5e-4), "verified")
     expect("numeric/leading-dot", rv.verify_numeric(".15", "0.15", 5e-4), "verified")
     expect("numeric/thousands-comma", rv.verify_numeric("1,252", "1252", 5e-4), "unknown")
+    expect("numeric/stated-at", rv.verify_numeric("C'(t)=1.282 at t=2.154", "2.154", 5e-4), "verified")
     expect("numeric/unparsable", rv.verify_numeric("不会做", "1", 5e-4), "unknown")
+
+    # parse_latex 依赖 antlr4；缺库时纯数字必须走 sympy 兜底，而不是整条链 unknown
+    original_parse_latex = rv.parse_latex
+    rv.parse_latex = lambda *_: (_ for _ in ()).throw(RuntimeError("no antlr"))
+    try:
+        plain, plain_err = rv.parse_expr("1.282")
+        check("parse/plain-fallback", plain is not None and plain_err is None, str(plain_err))
+        check("parse/plain-reject-space-digits", rv.parse_expr("2 2")[0] is None)
+    finally:
+        rv.parse_latex = original_parse_latex
 
     expect("symbolic/div", rv.verify_symbolic("144/3", "48"), "verified")
     expect("symbolic/sign", rv.verify_symbolic("(69−85)/4", "-4"), "verified")
     expect("symbolic/simplify", rv.verify_symbolic("x+x", "2*x"), "verified")
     expect("symbolic/refute", rv.verify_symbolic("x²", "x³"), "refuted")
     expect("symbolic/fraction-decimal", rv.verify_symbolic("1/2", "0.5"), "verified")
+    full_t2 = "-1 + 2*(x-1) - (9/2)*(x-1)^2"
+    expect("symbolic/subset-full-poly",
+           rv.verify_symbolic(full_t2, "-1 + 2*(x-1)", mode="subset", basis="x-1"),
+           "verified")
+    expect("symbolic/subset-remainder",
+           rv.verify_symbolic(full_t2, "-(9/2)*(x-1)^2", mode="subset", basis="x-1"),
+           "verified")
+    expect("symbolic/subset-missing",
+           rv.verify_symbolic("-1 + 2*(x-1)", "-(9/2)*(x-1)^2", mode="subset", basis="x-1"),
+           "refuted")
 
     expect("equation/numeric", rv.verify_equation_value("t=11.442", "11.442", lhs="t"), "verified")
     expect("equation/wrong", rv.verify_equation_value("t=11.440", "11.442", lhs="t"), "refuted")

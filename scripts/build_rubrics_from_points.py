@@ -172,9 +172,14 @@ def compile_point(point_id: str, text: str) -> dict:
     # 10) 显式公式点：两项/剩余项/通项/验证表达式
     token = _extract_symbolic_point(text)
     if token:
-        return {**base, "kind": "symbolic", "evidenceTarget": "steps",
+        unit = {**base, "kind": "symbolic", "evidenceTarget": "steps",
                 "expected": {"ref": "literal", "value": token}, "origin": "auto",
                 "compileNote": f"抽取显式公式 {token}"}
+        # 前两项/剩余项是“子项”评分点：完整多项式里包含正确子项也应得分
+        if any(word in text for word in ("两项", "剩余项", "前两项", "其余两项", "前三项")):
+            basis = "x-1" if re.search(r"\(\s*x\s*[-−]\s*1\s*\)", token) else "x"
+            unit.update({"mode": "subset", "basis": basis})
+        return unit
 
     if any(word in text for word in REJECT_WORDS):
         return {**base, "kind": "manual", "evidenceTarget": "any",
