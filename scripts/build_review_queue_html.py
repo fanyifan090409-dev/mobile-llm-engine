@@ -108,6 +108,22 @@ def main() -> int:
         evidence = item.get("evidence", "")
         evidence_html = (f"<div class='evidence'>{esc(evidence)}</div>"
                          if evidence else "")
+        manual = item.get("manual_evidence") or {}
+        manual_html = ""
+        if manual.get("candidates"):
+            candidates = "；".join(esc(candidate) for candidate in manual["candidates"])
+            crop = manual.get("crop", "")
+            crop_html = (f"<img loading='lazy' src='manual_evidence_pages/{esc(crop)}' alt=''>"
+                         if crop else "")
+            manual_html = f"""
+          <div class='reread manual'>
+            {crop_html}
+            <div>
+              <div class='reread-label'>4B 证据定位（manual）</div>
+              <div class='cand'>{candidates}</div>
+              <div class='verdict'>只作证据，不判分 · 类型 {esc(manual.get('evidence_type'))}</div>
+            </div>
+          </div>"""
         reread = item.get("reread") or {}
         reread_html = ""
         if reread.get("candidates"):
@@ -142,6 +158,7 @@ def main() -> int:
           <div class="prompt">{esc(item.get('prompt'))}</div>
           {evidence_html}
           {reread_html}
+          {manual_html}
         </article>""")
 
     summary = " · ".join(f"{counts.get(key, 0)} {label}"

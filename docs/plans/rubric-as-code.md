@@ -185,6 +185,18 @@ pilot 约定：`subjective` 变体在评测时临时追加一条 `explanation` m
 - SFT26 FRQ Q5_K_M（Mac llama-server）：23/23 不输出 JSON，全部自然语言，0 条可用于对齐。
 - 结构原因：wrong unit 的候选池本就包含全部 steps/expressions，CAS 已逐一试过；对齐即使选中正确 index 也不能把 wrong 变 met，只能把缺证据的 wrong 降为 notShown。结论：1.7B 文本对齐不用于判分，只保留为复核队列的证据高亮候选。
 
+## 13. Manual 证据层（2026-11-30）
+
+- 覆盖 87 个 manual unit（36 页）；4B reader LoRA 只做证据定位，不判分。
+- 第一轮 87 请求：63 个有候选；按类型修正提示词后，对 24 个未找到的 unit 重跑，最终 **71/87（81.6%）有候选，16 个未找到**。
+- 类型覆盖：积分设置 12/12、方程/求导 9/12、误差界 4/4、极限 3/3、梯形和 3/3、欧拉 3/3、区间端点 3/3、单位 3/3、generic 14/14；论证 12/18、级数 5/12。
+- 产物：`manual_evidence_20261129.html`（可筛选/搜索的证据台）、`review_queue_manual.html`（151 条队列，71 条挂 manual 证据 + 裁图）、`manual_evidence_summary.json`。
+- 71 张证据卡逐条人审：**49 met、14 待人工、8 判错**（`manual_review_decisions_20261130.json`、`manual_review_20261130.html`）。
+- 剩余 30 个 manual 再复核（含 16 个未找到的整页重读）：再 **+3 met**（Q3-B P4 p06 端点值+IVT、Q3-C P5 p09 梯形和 /2 因子、Q6-A P1 p08 比值），1 条改判错（Q2-B P3 p09 积分限不一致）。
+- 最终全局：met **93**、wrong **44**、notShown **11**、needsHuman **44**；manual **52/87** met，auto 仍 41/105；part 证书 verified 29、partial 18，完全验证页 9；介入率 **28.7%**，解决率 **48.4%**。
+- 注意：52 条 manual met 是人审结论（cert source=human_review），不是确定性验证器；剩余 26 个 manual needsHuman 主要缺端点值/单位/级数端点分析，15 个仍未找到证据。复核队列缩到 **99 条**（44 待复核 / 44 判错 / 11 缺证据）。
+- 后续可把单位、区间、级数等可结构化子集升级成确定性 claim；当前不改自动判分口径。
+
 ### 验证器环境修复
 
 - 训练机 vlm 环境缺 antlr4，`parse_latex` 对 `1.282` 也抛错，导致首轮对齐评测全部 unknown；`parse_expr` 增加 sympy 纯文本兜底（数字/四则/函数），并拒绝 `2 2` 这类数字空格拼接。
