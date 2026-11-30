@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import html
 import json
 from collections import Counter
@@ -34,10 +35,10 @@ FLAG_LABEL = {
 }
 
 
-def part_overview() -> str:
-    if not PART_REPORT.exists():
+def part_overview(part_report: Path) -> str:
+    if not part_report.exists():
         return ""
-    data = json.loads(PART_REPORT.read_text(encoding="utf-8"))
+    data = json.loads(part_report.read_text(encoding="utf-8"))
     summary = data.get("summary", {})
     parts = data.get("parts", [])
     question_rows = []
@@ -93,7 +94,13 @@ def part_overview() -> str:
 
 
 def main() -> int:
-    items = json.loads(QUEUE.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--queue", default=str(QUEUE))
+    parser.add_argument("--part-report", default=str(PART_REPORT))
+    parser.add_argument("--out", default=str(OUT))
+    args = parser.parse_args()
+    queue_path, part_report_path, out_path = Path(args.queue), Path(args.part_report), Path(args.out)
+    items = json.loads(queue_path.read_text(encoding="utf-8"))
     counts = Counter(item["priority"] for item in items)
     rows = []
     for index, item in enumerate(items, start=1):
@@ -101,6 +108,25 @@ def main() -> int:
         evidence = item.get("evidence", "")
         evidence_html = (f"<div class='evidence'>{esc(evidence)}</div>"
                          if evidence else "")
+        reread = item.get("reread") or {}
+        reread_html = ""
+        if reread.get("candidates"):
+            candidates = "；".join(esc(candidate) for candidate in reread["candidates"])
+            verdicts = "；".join(
+                f"{esc(v['outcome'])}: {esc(str(v['candidate']))[:70]}"
+                for v in reread.get("verdicts", []))
+            crop = reread.get("crop", "")
+            crop_html = (f"<img loading='lazy' src='reread_round2_pages/{esc(crop)}' alt=''>"
+                         if crop else "")
+            reread_html = f"""
+          <div class='reread'>
+            {crop_html}
+            <div>
+              <div class='reread-label'>4B 重读候选</div>
+              <div class='cand'>{candidates}</div>
+              <div class='verdict'>CAS：{verdicts or '无判定'} · 期望 {esc(reread.get('expected'))}</div>
+            </div>
+          </div>"""
         rows.append(f"""
         <article class="row" data-priority="{esc(priority)}"
                  data-search="{esc((item.get('rubric_id','') + ' ' + item.get('unit','') + ' ' + item.get('title','') + ' ' + item.get('prompt','')).lower())}">
@@ -115,6 +141,7 @@ def main() -> int:
           <div class="title">{esc(item.get('title'))}</div>
           <div class="prompt">{esc(item.get('prompt'))}</div>
           {evidence_html}
+          {reread_html}
         </article>""")
 
     summary = " · ".join(f"{counts.get(key, 0)} {label}"
@@ -183,6 +210,13 @@ def main() -> int:
   .evidence {{ margin-top: 8px; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
                color: #3a3a3c; background: rgba(120,120,128,.08); border-radius: 7px;
                padding: 7px 9px; white-space: pre-wrap; word-break: break-word; }}
+  .reread {{ display: flex; gap: 12px; margin-top: 10px; padding: 9px; border: 1px dashed var(--line);
+             border-radius: 8px; background: rgba(10,132,255,.03); }}
+  .reread img {{ width: 170px; height: auto; border-radius: 5px; border: 1px solid var(--line); flex: none; }}
+  .reread-label {{ font-size: 11px; color: var(--accent); font-weight: 600; letter-spacing: .3px; }}
+  .cand {{ font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; margin-top: 3px;
+           word-break: break-word; }}
+  .verdict {{ font-size: 12px; color: var(--muted); margin-top: 4px; }}
   .empty {{ color: var(--muted); text-align: center; padding: 40px 0; font-size: 13px; }}
 </style>
 </head>
@@ -190,7 +224,7 @@ def main() -> int:
 <div class="wrap">
   <h1>复核队列</h1>
   <div class="summary">{esc(summary)}</div>
-  {part_overview()}
+  {part_overview(part_report_path)}
   <div class="toolbar">
     <div class="filters">
       <button data-filter="all" class="active">全部 {len(items)}</button>
@@ -252,8 +286,8 @@ def main() -> int:
 </script>
 </body>
 </html>"""
-    OUT.write_text(page, encoding="utf-8")
-    print(f"wrote {OUT} ({len(items)} items)")
+    out_path.write_text(page, encoding="utf-8")
+    print(f"wrote {out_path} ({len(items)} items)")
     return 0
 
 

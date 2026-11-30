@@ -127,14 +127,14 @@ pilot 约定：`subjective` 变体在评测时临时追加一条 `explanation` m
 
 ### M3：全量编译 + 真实 OCR
 
-- 官方 points 编译：48 题 / 108 unit；自动 38（22 numeric + 8 equation_value + 3 symbolic + 3 value_set + 2 interval，35.2%），manual 70；2025/2026 各 24 题。
-- 真实 OCR：214 page-part 中 87 页命中 rubric；共 192 unit（auto 87 / manual 105）。
-- 自动 unit 状态：met 16、wrong 32、notShown 22、needsHuman 17；manual 全部 needsHuman。
-- 任务证书：verified 1、partial 2、insufficientEvidence 9、needsReview 75。
-- 纯自动层证书（忽略 manual）：verified 10、wrong 23、missingEvidence 14、needsReview 16、24 页无自动 unit。
-- 人工介入率：整体 63.5%；自动层 19.5%。
-- 缺证据/复核队列：`missing_evidence_queue.json` 39 条；`review_queue.json` 176 条（122 待复核 / 32 判错 / 22 缺证据）；`review_queue.html` 离线工作台。
-- 题级闭环：`part_report.json` 逐页给 `[已验证, 非判错上限] / 总分`；87 页中完全验证 1、含判错 28、待复核 75、缺证据 20；2025 题组已验证 Q1 8/27、Q2 3/27、Q3 1/27、Q4 1/27、Q5/Q6 0/27。
+- 官方 points 编译：48 题 / 108 unit；自动 49（22 numeric + 9 equation_value + 13 symbolic + 3 value_set + 2 interval，45.4%），manual 59；2025/2026 各 24 题。
+- 真实 OCR：214 page-part 中 87 页命中 rubric；共 192 unit（auto 105 / manual 87）。
+- 自动 unit 状态：met 16、wrong 35、notShown 27、needsHuman 27；manual 全部 needsHuman。
+- 任务证书：verified 1、partial 4、insufficientEvidence 9、needsReview 73。
+- 纯自动层证书（忽略 manual）：verified 10、wrong 26、missingEvidence 16、needsReview 23、12 页无自动 unit。
+- 人工介入率：整体 73.4%；自动层 51.4%；已解决率 26.6%。
+- 缺证据/复核队列：`missing_evidence_queue.json` 54 条；`review_queue.json` 176 条（114 待复核 / 35 判错 / 27 缺证据）；`review_queue.html` 离线工作台。
+- 题级闭环：`part_report.json` 逐页给 `[已验证, 非判错上限] / 总分`；87 页中完全验证 1、含判错 31、待复核 73、缺证据 25；2025 题组已验证 Q1 8/27、Q2 3/27、Q3 1/27、Q4 1/27、Q5/Q6 0/27。
 - 低置信候选：OmniEdu 47 个补充 final，仅 verified 计入（+2 met），refuted/unknown 不自动判错。
 - 产物：`compile_2025_report.json`、`real_ocr_report.json`、`real_ocr_summary.json`、`missing_evidence_queue.json`、`review_queue.json/html`。
 
@@ -150,7 +150,42 @@ pilot 约定：`subjective` 变体在评测时临时追加一条 `explanation` m
 
 ### 已知边界
 
-- 官方 points 仍有 76% 是 manual（论证/区间/分类/多值），自动可验证率 24.1%；下一步优先补 equation/multi-value/interval claim 类型。
-- 真实 OCR 仍用 SFT32 预抽取 steps，无 LLM claim 对齐；final 噪声导致 wrong 与 unknown 混合。
-- Swift 仅移植 numeric/interval；shape/symbolic 仍走 Python 参考实现。
+- 官方 points 仍有 55% 是 manual（论证/分类/过程描述），自动可验证率 45.4%；下一步优先补过程/论证类 claim 的结构化验证。
+- 真实 OCR 仍用 SFT32 预抽取 steps；final 噪声导致 wrong 与 unknown 混合。
+- Swift 仅移植 numeric/interval/equation_value/value_set；shape/symbolic 仍走 Python 参考实现。
 - ECF、人工复核结果落盘、39/130 题全量编译未做。
+
+## 12. 模型侧实验（2026-11-29 晚）
+
+### 4B 定点重读（已落地）
+
+- 66 请求（44 全页 + 4 半页裁图 + 18 symbolic）；4B 只返回候选形式，不进判分，只有 CAS verified 才改状态。
+- 19 个 unit 由 wrong/notShown 转 met，+19 分；0 新增 wrong，0 false met。
+- 题组：Q1 8→11、Q2 3→5、Q3 1→3、Q4 1→10、Q5 0→1、Q6 0→2；完全验证页 1→6、判错页 31→25、缺证据页 25→20。
+- 产物：`real_ocr_report_reread_final.json`、`part_report_reread_final.json`、`reread_report.html`。
+
+### 4B 第二轮：按 Part 裁图（2026-11-29）
+
+- 第一轮后仍有 48 个非 met auto unit；按 A/C 上半页、B/D 下半页裁图，发 43 个请求（26 页），提示词只描述要找的形式。
+- 结果：+4 met，0 false met（4 页逐页目检）；其余 18 wrong / 13 notShown / 8 needsHuman。
+- 新增 met：Q1-B P4（学生圈出 `t=2.154`，`C'(t)=...=1.282 at t=2.154`）；Q5-A P3（`f″(1)=2(2)^2(-1)^3-(-1)^2` 求值为 −9）；Q5-B P4/P5（学生写完整 T₂ 多项式，含正确前两项和余项）。
+- 题级：Q1 11→12、Q5 1→4；完全验证页 6→8、含判错页 25→23、缺证据页保持 20。
+- 解析补充：`verify_numeric` 增加 `at t = 数值` / `when x = 数值` 的安全提取；未放开算式求值。
+- 子项验证：`symbolic` 新增 `mode=subset` + `basis=x-1/x`，按指定基比较多项式系数，允许候选包含多余项；编译器对「两项/前两项/其余两项/剩余项/前三项」自动启用。
+- 复核队列：按最新报告重建 153 条，其中 25 条挂上 4B 候选 + CAS 判定 + 裁图，产物 `review_queue_round2.html`。
+- 人工复核 25 条：2 条升 met（Q5-B P4 前两项、Q6-C P8 的 `a/(1-r)` 闭式）、20 条确认判错、1 条保留人工（Q2-D P9 `1.031·15` 数值对但未写三位小数）、2 条无证据。
+- 复核后全局：met 41、wrong 35、notShown 11、needsHuman 105；完全验证页 9；题组 Q1 12/27、Q2 5/27、Q3 3/27、Q4 10/27、Q5 5/27、Q6 3/27。
+- wrong 从 25 升到 35 是把 10 个“没找到证据”的 unit 根据 4B 候选明确为错，不是新增误判；产物 `review_decisions_20261129.json`、`review_20261129.html`、`review_queue_reviewed.html`。
+
+### 1.7B claim 对齐（负结果，不采用）
+
+- 输入：23 个 auto wrong unit；评分点只给形式（不给答案），学生步骤最多 24 条；模型选 index 或 NONE，选中项再交 CAS。
+- 零样本 base（Qwen3-1.7B）：23/23 found=true；18 条选中项 verify unknown、5 条无效 index；0 met；重复跑 23/23 index 完全一致。
+- prompt 消融（脱敏评分点标题，数字替换为 □）：选择开始随语义变化（如选 1.282、6=-6），但 12 unknown / 6 refuted / 5 none，仍 0 met；语义 NONE 仅 1/23。
+- SFT26 FRQ Q5_K_M（Mac llama-server）：23/23 不输出 JSON，全部自然语言，0 条可用于对齐。
+- 结构原因：wrong unit 的候选池本就包含全部 steps/expressions，CAS 已逐一试过；对齐即使选中正确 index 也不能把 wrong 变 met，只能把缺证据的 wrong 降为 notShown。结论：1.7B 文本对齐不用于判分，只保留为复核队列的证据高亮候选。
+
+### 验证器环境修复
+
+- 训练机 vlm 环境缺 antlr4，`parse_latex` 对 `1.282` 也抛错，导致首轮对齐评测全部 unknown；`parse_expr` 增加 sympy 纯文本兜底（数字/四则/函数），并拒绝 `2 2` 这类数字空格拼接。
+- 新增 selftest：`parse/plain-fallback`、`parse/plain-reject-space-digits`；门禁 71/71，10×4、真实 OCR、golden、Swift 5 测试全绿。
