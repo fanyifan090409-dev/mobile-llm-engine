@@ -22,8 +22,8 @@ struct GrammarConstraintTests {
         let grammar = try String(contentsOf: url, encoding: .utf8)
 
         let sampler = try SamplerHandle.chain(vocab: ctx.vocab, temperature: 0, seed: 42, grammar: grammar)
-        // 基础链 4 个（penalties/temp/top_p/dist）+ grammar = 5
-        #expect(llama_sampler_chain_n(sampler.sampler) == 5)
+        // temp<=0 走贪心：penalties + grammar + greedy = 3
+        #expect(llama_sampler_chain_n(sampler.sampler) == 3)
 
         // 首 token 必须落在 root 的 `{` 上；给一句无关 prompt 也能验证 mask 生效
         let prompt = try model.tokenize("只输出 JSON。")
