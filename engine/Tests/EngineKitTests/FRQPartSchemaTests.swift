@@ -31,5 +31,5 @@ func partLevelGrammarParses() throws {
     let url = Bundle.module.url(forResource: "frq_extract_parts", withExtension: "gbnf")!
     let grammar = try String(contentsOf: url, encoding: .utf8)
     let sampler = try SamplerHandle.chain(vocab: ctx.vocab, temperature: 0, seed: 42, grammar: grammar)
-    #expect(llama_sampler_chain_n(sampler.sampler) == 5)
+    #expect(llama_sampler_chain_n(sampler.sampler) == 3)  // penalties + grammar + greedy（temp=0）
 }
