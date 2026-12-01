@@ -108,6 +108,7 @@ final class DemoModel {
     var reduceMotion = false
     var contextTokens: Int = DemoModel.savedContext
     var speedTier: SpeedTier = DemoModel.savedSpeed
+    var chatTier: ChatTier = DemoModel.savedChatTier
     var showContextPicker = false
     var showOnboarding = false
     var onboardingRunning = false
@@ -130,6 +131,7 @@ final class DemoModel {
         #endif
         contextTokens = Self.savedContext
         speedTier = Self.savedSpeed
+        chatTier = Self.savedChatTier
     }
 
     // 模型档位：速度/权重来自 2026-11-03 iPhone 18 Pro Max 实测（docs/评测/真机跑分对比-17ProMax-vs-18ProMax-20261103.md）
@@ -386,6 +388,22 @@ final class DemoModel {
         return SpeedTier(rawValue: raw) ?? .balanced
     }
 
+    private static var savedChatTier: ChatTier {
+        let raw = UserDefaults.standard.string(forKey: "chatTier") ?? ChatTier.quality.rawValue
+        return ChatTier(rawValue: raw) ?? .quality
+    }
+
+    static func chatTierTitle(_ tier: ChatTier) -> String {
+        switch tier {
+        case .quality: return "默认 · 1.7B"
+        case .fast: return "快速 · 0.6B"
+        }
+    }
+
+    static func chatTierFile(_ tier: ChatTier) -> String {
+        tier == .fast ? ChatTierRouter.fastFile : ChatTierRouter.qualityFile
+    }
+
     static func speedTitle(_ tier: SpeedTier) -> String {
         switch tier {
         case .powerSaver: return "节能"
@@ -537,6 +555,11 @@ final class DemoModel {
             phase = .failed("未找到模型文件（Documents/Models 或 bundle 内嵌均无）")
             log.log("未找到模型文件（Documents/Models 或 bundle 内嵌均无）")
             return
+        }
+        // v2 聊天模型原始工具语义弱，但确定性槽位修复后 40/40；v2 默认开启，旧模型仍由 slots.on 控制
+        if ChatProfile.isChatModel(fileName: url.lastPathComponent), !SlotResolver.isEnabled {
+            SlotResolver.isEnabled = true
+            log.log("确定性槽位：on（v2 聊天模型默认开启）")
         }
         currentModelURL = url
         log.log("模型路径：\(url.path)")
@@ -825,6 +848,25 @@ final class DemoModel {
         log.log("速度档位：\(Self.speedTitle(tier))（下一次生成生效）")
     }
 
+    // 聊天档位：默认 1.7B / 快速 0.6B。切档会重载权重；v2 缺失时按旧模型回退。
+    func setChatTier(_ tier: ChatTier) async {
+        guard case .ready = phase, !running, !multiModelActive else { return }
+        let choice = ChatTierRouter.route(
+            text: "", usesTools: false, preferredTier: tier,
+            available: Set(Self.availableModels.map(\.file)))
+        guard let option = Self.availableModels.first(where: { $0.file == choice.fileName }) else {
+            log.log("聊天档位未切换：没有可用模型（\(choice.reason)）")
+            return
+        }
+        chatTier = tier
+        UserDefaults.standard.set(tier.rawValue, forKey: "chatTier")
+        if currentModelURL?.lastPathComponent != option.file {
+            await switchModel(to: option)
+        } else {
+            log.log("聊天档位：\(Self.chatTierTitle(tier))（\(choice.reason)）")
+        }
+    }
+
     // 首启跑分：自动执行，结果页给出推荐配置
     func startBenchmark() {
         guard case .ready = phase, !onboardingRunning else { return }
@@ -906,7 +948,8 @@ final class DemoModel {
         showOnboarding = false
     }
 
-    func send(_ raw: String, usesTools: Bool = true, contextHint: String? = nil, external: Bool = false) {
+    func send(_ raw: String, usesTools: Bool = true, contextHint: String? = nil,
+              external: Bool = false, routed: Bool = false) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard case .ready = phase, !running, !text.isEmpty else { return }
         // 安全闸门在进模型前跑：小模型不承担安全裁判，拒绝时直接回模板、不启动推理
@@ -923,6 +966,20 @@ final class DemoModel {
         }
         if safety.action == .sanitize {
             log.log("安全闸门：外部内容按数据处理（\(safety.summary)）")
+        }
+        // 快速档只接普通闲聊；工具/翻译/高风险/长文先升到 1.7B 再生成
+        if !routed,
+           currentModelURL?.lastPathComponent == ChatTierRouter.fastFile,
+           let reason = ChatTierRouter.needsUpgradeFromFast(text: text, usesTools: usesTools),
+           let option = Self.availableModels.first(where: { $0.file == ChatTierRouter.qualityFile }) {
+            log.log("快速档升级：\(reason) → 1.7B")
+            Task {
+                await switchModel(to: option)
+                guard case .ready = phase else { return }
+                send(raw, usesTools: usesTools, contextHint: contextHint,
+                     external: external, routed: true)
+            }
+            return
         }
         running = true
         let sendAt = Date()
@@ -1563,12 +1620,16 @@ final class DemoModel {
             // 钉档可命中 Documents/Models 或 App 内置（0.6B Q5 在 bundle 里）
             if !name.isEmpty, let pinned = url(forModelFile: name) { return pinned }
         }
-        let names = [
+        var names = [
             "qwen3-1.7b-sft17-Q4_K_M.gguf",
             "qwen3-1.7b-sft17-Q8_0.gguf",
             "qwen3-1.7b-sft17-Q5_K_M.gguf",
             "qwen3-0.6b-sft3b-Q5_K_M.gguf",
         ]
+        // 演示模式默认 v2 聊天模型；自动回归/跑分沿用旧模型，保证历史数据可比
+        if !(harnessRequested || benchRequested || thermalRequested || gradeRequested) {
+            names.insert("qwen3-1.7b-sft34-chat-v2-Q5_K_M.gguf", at: 0)
+        }
         let bases = [
             FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0],
             Bundle.main.bundleURL,
@@ -2251,6 +2312,7 @@ struct ContextSheet: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         modelCard
+                        chatTierCard
                         multiModelCard
                         speedCard
                         contextCard
@@ -2324,6 +2386,46 @@ struct ContextSheet: View {
                 if index < models.count - 1 { SoftDivider() }
             }
         }
+    }
+
+    private var chatTierCard: some View {
+        card("聊天档位", footer: "默认 1.7B 更稳；快速 0.6B 只接普通闲聊。工具、翻译/摘要、健康/法律/投资类问题会自动升到 1.7B。") {
+            ForEach(Array(ChatTier.allCases.enumerated()), id: \.element) { index, tier in
+                Button {
+                    Task { await model.setChatTier(tier) }
+                } label: {
+                    chatTierRow(tier)
+                }
+                .buttonStyle(.plain)
+                .disabled(!ready || model.running || model.multiModelActive)
+                if index < ChatTier.allCases.count - 1 { SoftDivider() }
+            }
+        }
+    }
+
+    private func chatTierRow(_ tier: ChatTier) -> some View {
+        let fast = tier == .fast
+        let target = DemoModel.chatTierFile(tier)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(DemoModel.chatTierTitle(tier))
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(.primary)
+                Text(fast ? "普通闲聊优先响应；高风险自动升级" : "日常默认，复杂问题更稳")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(fast ? "权重约 0.55 GB · 快速档" : "权重约 1.47 GB · 默认档")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.tertiary)
+            }
+            Spacer()
+            if model.currentModelFile == target {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(AppTheme.accent)
+            }
+        }
+        .padding(.vertical, 9)
+        .contentShape(Rectangle())
     }
 
     private var multiModelCard: some View {

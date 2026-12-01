@@ -13,7 +13,12 @@ mkdir -p "$OUT"
 : > "$LOG"
 run() { echo "=== $* ===" >> "$LOG"; "$@" >> "$LOG" 2>&1 || { echo "FAILED: $*" >> "$LOG"; exit 1; }; }
 
-NAME=${NAME:-qwen3-${SIZE}-${RUN_NAME}}
+NAME=${NAME:-${RUN_NAME}}
+# 0.6B/1.7B 必须使用各自的中间文件名；共享 F16 会静默复用上一档权重
+case "$NAME" in
+  qwen3-${SIZE}-*) ;;
+  *) NAME=qwen3-${SIZE}-${NAME} ;;
+esac
 dir=$(cat "logs/${RUN_NAME}_${SIZE}.outdir")/final
 [ -d "$dir" ] || { echo "MISSING $dir" >> "$LOG"; exit 1; }
 F16=$OUT/${NAME}-F16.gguf
