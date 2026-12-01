@@ -1,0 +1,88 @@
+{
+  "name": "weekly_wrong_question_tracker",
+  "version": "1.0",
+  "inputs": {
+    "total_count": {
+      "type": "number",
+      "description": "本周总题数"
+    },
+    "wrong_count": {
+      "type": "number",
+      "description": "本周错题数"
+    }
+  },
+  "permissions": [
+    "reminders.write"
+  ],
+  "steps": [
+    {
+      "id": "rate_pct",
+      "primitive": "math.eval",
+      "args": {
+        "expr": "{{wrong_count}} / {{total_count}} * 100"
+      },
+      "depends_on": []
+    },
+    {
+      "id": "rate_str",
+      "primitive": "format.percent",
+      "args": {
+        "value": "{{rate_pct}}"
+      },
+      "depends_on": [
+        "rate_pct"
+      ]
+    },
+    {
+      "id": "friday_20",
+      "primitive": "date.next_weekday",
+      "args": {
+        "weekday": 5,
+        "time": "20:00"
+      },
+      "depends_on": []
+    },
+    {
+      "id": "reminder",
+      "primitive": "reminder.create",
+      "args": {
+        "content": "本周错题率为 {{rate_str}}，请整理本周错题。",
+        "remind_time": "{{friday_20}}",
+        "recurrence": "weekly"
+      },
+      "depends_on": [
+        "rate_str",
+        "friday_20"
+      ]
+    }
+  ],
+  "tests": [
+    {
+      "name": "整数百分比",
+      "inputs": {
+        "total_count": 100,
+        "wrong_count": 20
+      },
+      "expected_error_rate": "20%",
+      "expected_reminder_content": "本周错题率为 20%，请整理本周错题。"
+    },
+    {
+      "name": "整除百分比",
+      "inputs": {
+        "total_count": 50,
+        "wrong_count": 8
+      },
+      "expected_error_rate": "16%",
+      "expected_reminder_content": "本周错题率为 16%，请整理本周错题。"
+    },
+    {
+      "name": "小数百分比",
+      "inputs": {
+        "total_count": 200,
+        "wrong_count": 35
+      },
+      "expected_error_rate": "17.5%",
+      "expected_reminder_content": "本周错题率为 17.5%，请整理本周错题。"
+    }
+  ]
+}

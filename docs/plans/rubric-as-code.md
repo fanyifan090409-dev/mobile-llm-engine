@@ -193,9 +193,23 @@ pilot 约定：`subjective` 变体在评测时临时追加一条 `explanation` m
 - 产物：`manual_evidence_20261129.html`（可筛选/搜索的证据台）、`review_queue_manual.html`（151 条队列，71 条挂 manual 证据 + 裁图）、`manual_evidence_summary.json`。
 - 71 张证据卡逐条人审：**49 met、14 待人工、8 判错**（`manual_review_decisions_20261130.json`、`manual_review_20261130.html`）。
 - 剩余 30 个 manual 再复核（含 16 个未找到的整页重读）：再 **+3 met**（Q3-B P4 p06 端点值+IVT、Q3-C P5 p09 梯形和 /2 因子、Q6-A P1 p08 比值），1 条改判错（Q2-B P3 p09 积分限不一致）。
-- 最终全局：met **93**、wrong **44**、notShown **11**、needsHuman **44**；manual **52/87** met，auto 仍 41/105；part 证书 verified 29、partial 18，完全验证页 9；介入率 **28.7%**，解决率 **48.4%**。
-- 注意：52 条 manual met 是人审结论（cert source=human_review），不是确定性验证器；剩余 26 个 manual needsHuman 主要缺端点值/单位/级数端点分析，15 个仍未找到证据。复核队列缩到 **99 条**（44 待复核 / 44 判错 / 11 缺证据）。
+- 最终全局：met **122**、wrong **48**、notShown **0**、needsHuman **22**；manual **59/87** met，auto **63/105**；part 证书 verified 44、partial 24，完全验证页 9；介入率 **11.5%**，met 率 **63.5%**。
+- 注意：59 条 manual met 是人审结论（cert source=human_review），不是确定性验证器；剩余 17 个 manual needsHuman 主要缺端点值/单位/级数端点分析；复核队列缩到 **70 条**（22 待复核 / 48 判错 / 0 缺证据）。2023/2024 低置信页继续补回 14 个 met（2024-Q1 ×3 答案、Q2 答案、2023-Q5 setup/answer、2024 setup ×5、2023 右黎曼和 ×2、2023-Q5 setup）；最后 2 条 notShown 均确认判错。
 - 后续可把单位、区间、级数等可结构化子集升级成确定性 claim；当前不改自动判分口径。
+
+## 14. ECF 候选层（2026-11-30）
+
+- 依赖图：2025 题组 **39 条边 / 32 个下游 unit**，来源分 `explicit`（必须先拿/可用 A 部分错误值/可与错误区间一致）和 `structural`（公式、区间、端点、FTC 等结构推导）。
+- 跨题组映射：按题组内页号排序，把 A/B 页与 C/D 页一一对应到同一学生样本；10 条跨题组边已全部套用，0 条未映射。
+- ECF 候选 **26 条**：wrong 18、needsHuman 8、notShown 0；显式 4 条、结构 22 条。
+- ECF 只挂候选，不改 met/wrong 状态；主复核队列 70 条中 26 条带 ECF 块，人审确认是否沿用上游错误值。
+- 26 条逐条审查：**confirmed 3、rejected 12、needsHuman 11**。成立例：Q2-B P4 p09 的 5π/12 与其错误 P3 积分一致；Q6-A P3/P5 p10 的区间/端点沿用漏掉 /3 的比值极限。
+- 口径校正：这 3 条评分点原文都没有明示 ECF，标为 `reviewer_inferred`；官方明示 ECF 为 **0 条**。因此 preview 是推断上限，不是正式口径。
+- 不成立例：Q3-C P6 官方写明任一因子错不给 P6；Q5-B P5 用 f″=-5 应得 -5/2，学生写 +5/2，符号不一致；Q6-B P7 写的是 f′ 级数，不是通项。
+- 产物：`ecf_dependencies_2025.json`、`ecf_candidates_2025.json`、`ecf_candidates_20261130.html`、`ecf_review_decisions_20261130.json`、`ecf_review_20261130.html`、`review_queue_ecf.html`；最终报告新增“样卷分数”表。
+- ECF 计分预览（2026-12-01）：3 条 reviewer-inferred 回填成变体，基线报告不动。met **122→125**、wrong **48→45**、needsHuman 22 不变；已验证分 **122→125 / 192**；Q2 题组 14→15，Q6 题组 14→16；受影响页面 Q2-B p09 1→2/3、Q6-A p10 2→4/5；两页仍各有一个上游判错点，证书仍是 partial。
+- 产物：`real_ocr_report_ecf.json`、`real_ocr_summary_ecf.json`、`part_report_ecf.json`、`frq_grading_report_ecf.html`。
+- 下一步：11 条证据不足的 ECF 候选回页面补证据；3 条 reviewer-inferred 是否并入正式评分口径待定；官方明示 ECF 0 条。
 
 ### 验证器环境修复
 

@@ -1,0 +1,11 @@
+# FRQ 结构抽取 JSON：字段顺序固定，禁止 markdown/解释
+root ::= "{" ws "\"steps\"" ws ":" ws steps ws "," ws "\"final_answer\"" ws ":" ws final ws "}" ws
+
+steps ::= "[" ws (step (ws "," ws step)*)? ws "]"
+step ::= "{" ws "\"id\"" ws ":" ws string ws "," ws "\"text\"" ws ":" ws string ws "," ws "\"expressions\"" ws ":" ws expressions ws "}"
+expressions ::= "[" ws (string (ws "," ws string)*)? ws "]"
+final ::= string | "null"
+
+string ::= "\"" ( [^"\\\n\r\t] | escaped )* "\""
+escaped ::= "\\\\" | "\\\"" | "\\/" | "\\u" [0-9a-fA-F]{4}
+ws ::= [ \t\n]*

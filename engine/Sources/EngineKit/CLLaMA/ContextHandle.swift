@@ -23,6 +23,9 @@ internal final class ContextHandle {
 
     var nVocab: Int32 { llama_vocab_n_tokens(modelHandle.vocab) }
 
+    // grammar sampler 需要词表指针；生命周期由 model 持有，ContextHandle 只借用
+    var vocab: OpaquePointer { modelHandle.vocab }
+
     // 实际 KV 上限（可能被 llama.cpp 对齐调整，取实际值而非请求值）
     var nCtx: UInt32 { llama_n_ctx(ctx) }
 

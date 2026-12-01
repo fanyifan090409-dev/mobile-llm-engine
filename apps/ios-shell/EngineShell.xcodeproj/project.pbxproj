@@ -11,6 +11,7 @@
 		AA0000000000000000000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000B /* ContentView.swift */; };
 		AA0000000000000000000003 /* AppLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000000C /* AppLog.swift */; };
 		AA0000000000000000000051 /* DemoChatView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000053 /* DemoChatView.swift */; };
+		AA0000000000000000000070 /* FRQExtractionDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000071 /* FRQExtractionDisplay.swift */; };
 		AA0000000000000000000052 /* CalendarTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000054 /* CalendarTool.swift */; };
 		AA0000000000000000000055 /* ReminderTool.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000056 /* ReminderTool.swift */; };
 		AA0000000000000000000057 /* DemoHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000058 /* DemoHarness.swift */; };
@@ -47,6 +48,7 @@
 		AA000000000000000000000B /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
 		AA000000000000000000000C /* AppLog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppLog.swift; sourceTree = "<group>"; };
 		AA0000000000000000000053 /* DemoChatView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoChatView.swift; sourceTree = "<group>"; };
+		AA0000000000000000000071 /* FRQExtractionDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FRQExtractionDisplay.swift; sourceTree = "<group>"; };
 		AA0000000000000000000054 /* CalendarTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarTool.swift; sourceTree = "<group>"; };
 		AA0000000000000000000056 /* ReminderTool.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReminderTool.swift; sourceTree = "<group>"; };
 		AA0000000000000000000058 /* DemoHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoHarness.swift; sourceTree = "<group>"; };
@@ -127,6 +129,7 @@
 				AA000000000000000000000B /* ContentView.swift */,
 				AA000000000000000000000C /* AppLog.swift */,
 				AA0000000000000000000053 /* DemoChatView.swift */,
+				AA0000000000000000000071 /* FRQExtractionDisplay.swift */,
 				FA0000000000000000000002 /* FRQReviewQueueView.swift */,
 				AA0000000000000000000054 /* CalendarTool.swift */,
 				AA0000000000000000000056 /* ReminderTool.swift */,
@@ -248,6 +251,7 @@
 				AA0000000000000000000002 /* ContentView.swift in Sources */,
 				AA0000000000000000000003 /* AppLog.swift in Sources */,
 				AA0000000000000000000051 /* DemoChatView.swift in Sources */,
+				AA0000000000000000000070 /* FRQExtractionDisplay.swift in Sources */,
 				FA0000000000000000000001 /* FRQReviewQueueView.swift in Sources */,
 				AA0000000000000000000052 /* CalendarTool.swift in Sources */,
 				AA0000000000000000000055 /* ReminderTool.swift in Sources */,

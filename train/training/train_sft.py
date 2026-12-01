@@ -153,6 +153,7 @@ def main():
     ta = TrainingArguments(
         output_dir=args.out,
         per_device_train_batch_size=args.per_device_bs,
+        per_device_eval_batch_size=1,
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=args.lr,
         warmup_steps=max(1, int(total_steps * args.warmup_ratio)),

@@ -1,6 +1,11 @@
 # macOS
 .DS_Store
 
+# 作品集站点构建产物（源码入库，依赖与 dist 不入库）
+web/node_modules/
+web/dist/
+web/.vite/
+
 # Python（训练线脚本环境）
 __pycache__/
 *.pyc

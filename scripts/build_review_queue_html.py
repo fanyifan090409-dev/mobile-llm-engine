@@ -108,6 +108,22 @@ def main() -> int:
         evidence = item.get("evidence", "")
         evidence_html = (f"<div class='evidence'>{esc(evidence)}</div>"
                          if evidence else "")
+        ecf = item.get("ecf") or {}
+        ecf_html = ""
+        if ecf.get("prerequisites"):
+            review = ecf.get("review") or {}
+            review_text = f" · 审查：{review.get('status')}" if review.get("status") else ""
+            chain = "；".join(
+                f"{esc(p['unit'])} [{esc(p['status'])}] {esc(p.get('title',''))[:70]}"
+                for p in ecf["prerequisites"])
+            ecf_html = f"""
+          <div class='reread ecf'>
+            <div>
+              <div class='reread-label'>ECF 候选（{esc(ecf.get('confidence'))}{esc(review_text)}）</div>
+              <div class='cand'>上游：{chain}</div>
+              <div class='verdict'>上游未 met，先不直接判错；交人审确认是否沿用{esc(' · ' + review.get('reason','') if review.get('reason') else '')}</div>
+            </div>
+          </div>"""
         manual = item.get("manual_evidence") or {}
         manual_html = ""
         if manual.get("candidates"):
@@ -159,6 +175,7 @@ def main() -> int:
           {evidence_html}
           {reread_html}
           {manual_html}
+          {ecf_html}
         </article>""")
 
     summary = " · ".join(f"{counts.get(key, 0)} {label}"

@@ -68,6 +68,31 @@ struct DemoPrompt {
     let usesTools: Bool   // true=日历工具闭环演示；false=对话式能力演示（翻译等，不传工具白名单）
 }
 
+// FRQ 批改采集：host 推送 grade.tasks.json / grade.config.json，app 逐题跑并落 CSV/JSONL
+struct GradeTask: Decodable {
+    let id: String
+    let prompt: String
+    let maxTokens: Int?
+    let year: Int?
+    let number: Int?
+    let part: String?
+    let topic: String?
+    let mode: String?
+    let grammar: String?   // GBNF 约束；nil=不约束
+}
+
+struct GradeConfig: Decodable {
+    let expId: String
+    let policy: String
+    let maxTokens: Int?
+    let temperature: Double?
+    let delayMs: Int?
+    let spec: Bool?
+    let waitUnplugged: Bool?
+    let waitNominal: Bool?
+    let scheduler: Bool?
+}
+
 // ==================== 状态模型 ====================
 
 @MainActor
@@ -451,6 +476,12 @@ final class DemoModel {
         return flagIsGo(docs.appendingPathComponent("thermal.run"))
     }
 
+    // FRQ 批改采集：Documents/grade.run 内容为 go 时，按 grade.tasks.json 连跑并落 CSV/JSONL
+    static var gradeRequested: Bool {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        return flagIsGo(docs.appendingPathComponent("grade.run"))
+    }
+
     static func flagIsGo(_ url: URL) -> Bool {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return false }
         return text.trimmingCharacters(in: .whitespacesAndNewlines) == "go"
@@ -480,7 +511,7 @@ final class DemoModel {
         log.log("开始装载模型…")
 
         // 自动回归/跑分强制单模型，保证口径可比；用户开关状态保留，下次正常启动恢复
-        let automatic = Self.harnessRequested || Self.benchRequested || Self.thermalRequested
+        let automatic = Self.harnessRequested || Self.benchRequested || Self.thermalRequested || Self.gradeRequested
         let pair = Self.multiModelPair()
         if multiModelEnabled && pair == nil {
             multiModelEnabled = false
@@ -528,6 +559,9 @@ final class DemoModel {
             } else if Self.flagIsGo(docs.appendingPathComponent("thermal.run")) {
                 log.log("检测到 thermal.run=go：进入持续解码热探针模式")
                 Task { await self.runThermal() }
+            } else if Self.flagIsGo(docs.appendingPathComponent("grade.run")) {
+                log.log("检测到 grade.run=go：进入 FRQ 批改采集模式")
+                Task { await self.runGrade() }
             } else if !UserDefaults.standard.bool(forKey: "benchmarkDone") {
                 log.log("首次启动：自动跑分并给出推荐配置")
                 Task { await self.runOnboardingBenchmark() }
@@ -1181,6 +1215,250 @@ final class DemoModel {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
+    // FRQ 批改采集：读 grade.tasks.json / grade.config.json，逐题独立生成，落 grade.csv + grade-results.jsonl。
+    // scheduler=on 时走 Scheduler v0（tok/s/热/内存 → 模型/cap/delay）；specDecode 仍只记录，等引擎 spec 接口接入。
+    private func runGrade() async {
+        UIApplication.shared.isIdleTimerDisabled = true
+        defer { UIApplication.shared.isIdleTimerDisabled = false }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let csvURL = docs.appendingPathComponent("grade.csv")
+        let jsonlURL = docs.appendingPathComponent("grade-results.jsonl")
+        let doneURL = docs.appendingPathComponent("grade.done")
+        try? FileManager.default.removeItem(at: doneURL)
+        try? FileManager.default.removeItem(at: jsonlURL)
+
+        guard let taskData = try? Data(contentsOf: docs.appendingPathComponent("grade.tasks.json")),
+              let tasks = try? JSONDecoder().decode([GradeTask].self, from: taskData),
+              !tasks.isEmpty else {
+            log.log("GRADE-ABORT：grade.tasks.json 缺失/为空/解析失败")
+            try? "error".write(to: doneURL, atomically: true, encoding: .utf8)
+            return
+        }
+        let config = (try? Data(contentsOf: docs.appendingPathComponent("grade.config.json")))
+            .flatMap { try? JSONDecoder().decode(GradeConfig.self, from: $0) }
+            ?? GradeConfig(expId: "adhoc", policy: "fixed", maxTokens: 512,
+                           temperature: 0.0, delayMs: 0, spec: false,
+                           waitUnplugged: false, waitNominal: false, scheduler: false)
+
+        var rows = ["ts_ms,exp_id,policy,task_id,year,number,part,mode,model,max_tokens,spec_cfg,thermal,battery,battery_state,lowpower,avail_mb,peak_mb,prefill_tps,decode_tps,output_tokens,latency_ms,status,sched_mode,sched_model,sched_spec,sched_cap,sched_reason"]
+        try? rows.joined(separator: "\n").write(to: csvURL, atomically: true, encoding: .utf8)
+        log.log("GRADE-START：\(tasks.count) 题，exp=\(config.expId)，policy=\(config.policy)，spec=\(config.spec == true ? "on" : "off")（仅记录），scheduler=\(config.scheduler == true ? "on" : "off")，模型 \(currentModelURL?.lastPathComponent ?? "?")")
+
+        // Scheduler v0：tok/s 领先信号 + 热/内存/电源硬约束；nil = 固定基线，行为与之前一致。
+        let scheduler = config.scheduler == true ? ThermalScheduler() : nil
+        var recentTPS: [Double] = []
+        var lastDecodeTPS = 0.0
+        var ok = 0
+        var consecutiveFailures = 0
+        // 干净基线门：等拔线 + thermal nominal（最多 180s），避免“拔线慢了”污染起始条件
+        if config.waitUnplugged == true || config.waitNominal == true {
+            let deadline = Date().addingTimeInterval(180)
+            log.log("GRADE-WAIT：等待 App 前台/拔线/热状态 nominal（最多 180s）")
+            while Date() < deadline {
+                let activeOK = UIApplication.shared.applicationState == .active
+                let unpluggedOK = config.waitUnplugged != true || UIDevice.current.batteryState == .unplugged
+                let thermalOK = config.waitNominal != true || ProcessInfo.processInfo.thermalState == .nominal
+                if activeOK && unpluggedOK && thermalOK { break }
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+            }
+            log.log("GRADE-WAIT：开始（active=\(UIApplication.shared.applicationState.rawValue)，batteryState=\(UIDevice.current.batteryState.rawValue)，thermal=\(ProcessInfo.processInfo.thermalState.rawValue)）")
+        } else {
+            // 给 UI/热状态一个稳定窗口，避免刚启动时 applicationState 还是 inactive
+            try? await Task.sleep(nanoseconds: 500_000_000)
+        }
+        for (idx, task) in tasks.enumerated() {
+            if UIApplication.shared.applicationState != .active {
+                log.log("GRADE-ABORT：App 不在前台，停止（后台 Metal 禁 GPU）")
+                try? "aborted".write(to: doneURL, atomically: true, encoding: .utf8)
+                return
+            }
+            if UIDevice.current.batteryLevel >= 0 && UIDevice.current.batteryLevel < 0.15 {
+                log.log("GRADE-ABORT：电量低于 15%，提前停止")
+                try? "aborted".write(to: doneURL, atomically: true, encoding: .utf8)
+                return
+            }
+            // 调度信号来自上一题结果 + 当前系统状态；第一题 tpsLong=0，保持 cool。
+            let thermalLevel = ThermalLevel(rawValue: ProcessInfo.processInfo.thermalState.rawValue) ?? .nominal
+            let tpsLong = recentTPS.isEmpty ? 0 : recentTPS.sorted()[recentTPS.count / 2]
+            let signal = SchedulingSignal(
+                tokensPerSecond: lastDecodeTPS,
+                tokensPerSecondLong: tpsLong,
+                thermal: thermalLevel,
+                charging: UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full,
+                lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
+                batteryLevel: Double(UIDevice.current.batteryLevel),
+                availableMemoryMB: Int(os_proc_available_memory() / 1_000_000),
+                taskKind: task.mode == "grade" ? .verification : .finalAnswer)
+            let decision = scheduler?.decide(signal: signal) ?? SchedulingDecision(
+                mode: .cool, model: .large, specDecode: config.spec == true,
+                maxTokensCap: nil, delayBeforeNext: 0, reason: "scheduler off")
+            if scheduler != nil {
+                // v0 真正执行模型/cap/delay；specDecode 只写 CSV，不改变引擎，避免“记录成已启用”。
+                _ = await switchGradeModel(to: decision.model)
+                log.log("SCHED 题 \(idx + 1)：\(decision.mode.rawValue)/\(decision.model.rawValue)，cap=\(decision.maxTokensCap.map(String.init) ?? "none")，reason=\(decision.reason)")
+            }
+            // 手动 delay 与调度器主动让热取较大者，避免叠加
+            let delay = max(Double(config.delayMs ?? 0) / 1000.0, decision.delayBeforeNext)
+            if idx > 0, delay > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            let baseMax = task.maxTokens ?? config.maxTokens ?? 512
+            let maxTokens = min(baseMax, decision.maxTokensCap ?? baseMax)
+
+            let start = Date()
+            var output = ""
+            var tokens = 0
+            var decode = 0.0, prefill = 0.0, peak = 0
+            var status = "ok"
+            do {
+                for try await event in engine.generate(GenerationRequest(
+                    messages: [Message(role: "user", content: task.prompt)],
+                    maxTokens: maxTokens,
+                    temperature: config.temperature ?? 0.0,
+                    speed: .balanced,
+                    tools: nil,
+                    grammar: task.grammar)) {
+                    switch event {
+                    case .token(let t):
+                        output += t
+                        tokens += 1
+                    case .stats(let s):
+                        decode = s.tokensPerSecond
+                        prefill = s.promptTokensPerSecond
+                        peak = s.peakMemoryMB
+                    default:
+                        break
+                    }
+                }
+            } catch {
+                status = "error:\(error)"
+            }
+            let latency = Int(Date().timeIntervalSince(start) * 1000)
+            let thermal = ProcessInfo.processInfo.thermalState.rawValue
+            let battery = Double(UIDevice.current.batteryLevel)
+            let batteryState = Int(UIDevice.current.batteryState.rawValue)
+            let lowpower = ProcessInfo.processInfo.isLowPowerModeEnabled ? 1 : 0
+            let avail = Int(os_proc_available_memory() / 1_000_000)
+            let ms = Int(Date().timeIntervalSince1970 * 1000)
+            let modelName = currentModelURL?.lastPathComponent ?? "?"
+            if decode > 0 {
+                lastDecodeTPS = decode
+                recentTPS.append(decode)
+                if recentTPS.count > 5 { recentTPS.removeFirst() }
+            }
+            let schedMode = scheduler == nil ? "fixed" : decision.mode.rawValue
+            let schedModel = scheduler == nil ? "fixed" : decision.model.rawValue
+            let schedSpec = scheduler == nil ? (config.spec == true ? "1" : "0") : (decision.specDecode ? "1" : "0")
+            let schedCap = scheduler == nil ? "" : (decision.maxTokensCap.map(String.init) ?? "")
+            let row = [
+                "\(ms)", Self.csvEscape(config.expId), Self.csvEscape(config.policy),
+                Self.csvEscape(task.id), "\(task.year ?? 0)", "\(task.number ?? 0)",
+                Self.csvEscape(task.part ?? ""), Self.csvEscape(task.mode ?? "solve"),
+                Self.csvEscape(modelName), "\(maxTokens)",
+                config.spec == true ? "1" : "0", "\(thermal)", String(format: "%.2f", battery),
+                "\(batteryState)", "\(lowpower)", "\(avail)", "\(peak)",
+                String(format: "%.2f", prefill), String(format: "%.2f", decode),
+                "\(tokens)", "\(latency)", Self.csvEscape(status),
+                Self.csvEscape(schedMode), Self.csvEscape(schedModel),
+                schedSpec, schedCap, Self.csvEscape(decision.reason)
+            ].joined(separator: ",")
+            rows.append(row)
+            try? rows.joined(separator: "\n").write(to: csvURL, atomically: true, encoding: .utf8)
+
+            let record: [String: Any] = [
+                "ts_ms": ms, "exp_id": config.expId, "policy": config.policy,
+                "task_id": task.id, "output": output, "status": status,
+                "grammar": task.grammar != nil
+            ]
+            if let data = try? JSONSerialization.data(withJSONObject: record, options: [.withoutEscapingSlashes]),
+               let line = String(data: data, encoding: .utf8) {
+                Self.appendLine(line, to: jsonlURL)
+            }
+
+            if status == "ok" {
+                ok += 1
+                consecutiveFailures = 0
+                log.log("GRADE \(idx + 1)/\(tasks.count) \(task.id)：\(tokens) tokens | \(String(format: "%.1f", decode)) tok/s | 预填充 \(String(format: "%.1f", prefill)) | 热 \(thermal) | 延迟 \(latency) ms")
+            } else {
+                consecutiveFailures += 1
+                log.log("GRADE \(idx + 1)/\(tasks.count) \(task.id) 失败：\(status)")
+                if consecutiveFailures >= 5 {
+                    log.log("GRADE-ABORT：连续 \(consecutiveFailures) 题失败")
+                    break
+                }
+            }
+        }
+        try? "done".write(to: doneURL, atomically: true, encoding: .utf8)
+        log.log("GRADE-DONE：\(ok)/\(tasks.count) 成功，CSV/JSONL 已落盘")
+    }
+
+    private static func csvEscape(_ value: String) -> String {
+        if value.contains(",") || value.contains("\"") || value.contains("\n") || value.contains("\r") {
+            return "\"" + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+        }
+        return value
+    }
+
+    private static func appendLine(_ line: String, to url: URL) {
+        guard let data = (line + "\n").data(using: .utf8) else { return }
+        if FileManager.default.fileExists(atPath: url.path),
+           let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            try? data.write(to: url)
+        }
+    }
+
+    // 调度器档位 → 本机实际模型文件。large 没有 4B 时回退 1.7B；
+    // 实际加载的模型始终写进 CSV 的 model 列，sched_model 只记“请求档位”。
+    private func modelURL(for choice: ModelChoice) -> URL? {
+        let needle: String
+        switch choice {
+        case .small: needle = "0.6b"
+        case .medium: needle = "1.7b"
+        case .large: needle = "4b"
+        }
+        if let current = currentModelURL,
+           current.lastPathComponent.lowercased().contains(needle) {
+            return current
+        }
+        for option in Self.modelCatalog where option.file.lowercased().contains(needle) {
+            if let url = Self.url(forModelFile: option.file) { return url }
+        }
+        if choice == .large { return modelURL(for: .medium) }
+        return nil
+    }
+
+    // 只在题边界切模型；失败回退原模型，避免把 App 卡在加载失败状态。
+    private func switchGradeModel(to choice: ModelChoice) async -> String? {
+        guard let url = modelURL(for: choice) else {
+            log.log("SCHED 档位 \(choice.rawValue) 不可用，保持当前模型")
+            return nil
+        }
+        guard url != currentModelURL else { return nil }
+        let previous = currentModelURL
+        let started = Date()
+        do {
+            try await engine.load(ModelSpec(fileURL: url, quant: Self.quantLabel(url),
+                                            context: 4096, thinkTags: true))
+            currentModelURL = url
+            let ms = Int(Date().timeIntervalSince(started) * 1000)
+            log.log("SCHED 切换模型：\(choice.rawValue) -> \(url.lastPathComponent)（\(ms) ms）")
+            return url.lastPathComponent
+        } catch {
+            log.log("SCHED 切换模型失败：\(choice.rawValue) -> \(error)；回退原模型")
+            if let previous {
+                try? await engine.load(ModelSpec(fileURL: previous, quant: Self.quantLabel(previous),
+                                                 context: 4096, thinkTags: true))
+            }
+            currentModelURL = previous
+            return nil
+        }
+    }
+
     // 场景回归套件：逐条独立会话跑断言，结果落盘 harness-results.jsonl，UI 收尾显示汇总
     private func runHarness() async {
         UIApplication.shared.isIdleTimerDisabled = true
@@ -1256,7 +1534,7 @@ final class DemoModel {
     private static func findModel() -> URL? {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         // 演示模式优先用户选择的档位；自动模式（harness/bench）忽略，保证回归/跑分数据可比
-        if !(harnessRequested || benchRequested || thermalRequested),
+        if !(harnessRequested || benchRequested || thermalRequested || gradeRequested),
            let chosen = UserDefaults.standard.string(forKey: "modelFile"),
            !chosen.isEmpty,
            let chosenURL = url(forModelFile: chosen) {
@@ -1324,6 +1602,7 @@ struct DemoChatView: View {
     @State private var selfTestProfile: DemoHarness.Profile = .quick
     @State private var calcInitial: String?
     @State private var showAbout = false
+    @State private var showFRQPreview = false
     @State private var voiceDraft = ""
     @State private var voiceReplyPending = false
     @State private var showVoiceError = false
@@ -1373,6 +1652,9 @@ struct DemoChatView: View {
                         }
                     }
             }
+        }
+        .sheet(isPresented: $showFRQPreview) {
+            NavigationStack { FRQExtractionPreviewView() }
         }
         .fullScreenCover(isPresented: $model.showOnboarding) { OnboardingView(model: model) }
         .fullScreenCover(isPresented: $showModelLibraryFromLaunch) {
@@ -1441,6 +1723,7 @@ struct DemoChatView: View {
         case "library": showModelLibraryFromLaunch = true
         case "about": showAbout = true
         case "log": model.showLog = true
+        case "frq-preview": showFRQPreview = true
         case "calc": showCalculator = true
         case "calc-solve":
             calcInitial = "解方程 x^2-5x+6=0"
@@ -1543,6 +1826,9 @@ struct DemoChatView: View {
             }
             Button { model.showLog = true } label: {
                 Label("运行日志", systemImage: "text.alignleft")
+            }
+            Button { showFRQPreview = true } label: {
+                Label("FRQ 抽取展示", systemImage: "doc.text.magnifyingglass")
             }
             Button { showAbout = true } label: {
                 Label("关于与隐私", systemImage: "info.circle")

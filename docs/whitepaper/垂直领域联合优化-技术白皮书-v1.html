@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>垂直领域联合优化技术白皮书</title>
+<style>
+:root{--ink:#17181a;--muted:#666a70;--line:#d9dce1;--accent:#1f5f8b;--bg:#f6f7f8;--paper:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);
+font:16px/1.8 -apple-system,BlinkMacSystemFont,"PingFang SC","Songti SC",serif}
+.page{max-width:860px;margin:0 auto;background:var(--paper);padding:64px 72px 90px;
+box-shadow:0 10px 40px rgba(0,0,0,.06)}
+h1{font:650 30px/1.35 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+letter-spacing:-.02em;margin:0 0 10px}
+h2{font:650 22px/1.45 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+margin:42px 0 14px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+h3{font:600 18px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;
+margin:28px 0 8px}
+h4{font:600 16px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;margin:22px 0 6px}
+p{margin:10px 0} strong{font-weight:650} a{color:var(--accent);text-decoration:none}
+hr{border:0;border-top:1px solid var(--line);margin:30px 0}
+blockquote{margin:16px 0;padding:12px 16px;background:#f2f6f9;border-left:3px solid var(--accent);
+color:#28323a;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;font-size:14px}
+table{width:100%;border-collapse:collapse;margin:16px 0 22px;font-size:14px;
+font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:#f3f5f7;font-weight:600} tbody tr:nth-child(even){background:#fbfcfd}
+code{font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;background:#f1f3f5;
+padding:1px 5px;border-radius:4px}
+pre{background:#15181c;color:#e8edf2;padding:18px 20px;border-radius:8px;overflow:auto;
+font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,monospace;margin:18px 0}
+pre code{background:none;color:inherit;padding:0}
+ul,ol{margin:10px 0 14px 24px;padding:0} li{margin:5px 0}
+footer{margin-top:42px;padding-top:14px;border-top:1px solid var(--line);color:var(--muted);
+font:12px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+@media print{
+ body{background:#fff} .page{box-shadow:none;padding:0;max-width:none}
+ h2{break-before:page} pre,table,blockquote{break-inside:avoid}
+ @page{size:A4;margin:18mm 16mm 20mm}
+}
+</style></head><body><div class="page">
+<h1>垂直领域联合优化技术白皮书</h1>
+<p><strong>面向学生的高可信本地助手：EngineKit + 闲聊 + 工具 + FRQ 判分</strong></p>
+<ul><li>版本：v1.0（内部技术讨论稿）</li><li>日期：2026-12-01</li><li>适用：EngineKit / 移动端本地 LLM / FRQ 判分 / 端侧 Agent</li><li>结论口径：所有数字均标注条件；未独立复核的厂商数据不进入结论</li></ul>
+<blockquote>本文不追求单点跑分最高，而是回答一个问题：在手机的内存、热、生命周期和可验证性约束下，闲聊、工具、记忆、投机与判分应该如何联合设计。</blockquote>
+<hr>
+<h2>摘要</h2>
+<p>移动端本地 LLM 的竞争点，正在从“把模型塞进手机”转向“在手机约束下把任务做对”。当前开源生态在单个组件上很强：llama.cpp 已支持多种投机解码，MNN 的 DFlash 能在 iPad 上取得 2.09× 解码提升，LFM3/Qwen3.5 把 1–4B 模型的能力继续推高，RAG/记忆组件也足够丰富。但这些组件普遍按“服务器/桌面/通用聊天”假设设计，缺少对手机内存、热、结构化输出、工具调用和可验证任务的联合优化。</p>
+<p>本文提出一个五层联合优化框架：</p>
+<ol><li><strong>基座模型</strong>：0.6B/1.7B 角色分工，未来评估带 MTP 头的 Qwen3.5-2B；</li><li><strong>运行时</strong>：KV/prefix 复用、ngram/投机策略、热与内存预算；</li><li><strong>任务适配</strong>：chat / tool / FRQ 三类适配器与意图路由；</li><li><strong>记忆</strong>：结构化事实优先，向量库只做兜底；</li><li><strong>验证与评测</strong>：rubric-as-code、证书、移动 Pareto 基准。</li></ol>
+<p>核心判断：</p>
+<ul><li><strong>聊天短答是后训练分布问题，不是模型容量问题。</strong> v2 把 1.7B 从 38.8 字/77.5% 一句话，提升到 159 字/3.7 句/0% 一句话；0.6B 从 57.6 字/75% 提升到 163.4 字/4 句/0% 一句话。</li><li><strong>投机解码是趋势，但“外挂 0.6B 草稿”在 1.7B 上是负收益。</strong> M5 Air 实测 -33%/-62%；趋势属于 MTP/DFlash/EAGLE3 这类权重内或训练小头，不是双模型草稿。</li><li><strong>RAG 只解决个人事实与证据定位，不解决闲聊质量，也不能直接判分。</strong> 结构化记忆优先，向量库后置；FRQ 分数只由确定性 verifier 出。</li><li><strong>我们的差异化不是“更大的模型”，而是“移动运行时 + 垂直证据链”的联合设计。</strong></li></ul>
+<hr>
+<h2>1. 背景与问题</h2>
+<h3>1.1 手机端的四个硬约束</h3>
+<table><thead><tr><th>内存</th><th>0.6B Q5 约 526MB，1.7B Q5 约 1.4GB；双模型常驻会挤压 KV 与系统内存</th><th>不能默认双模型；优先共享基座/适配器、按需加载</th></tr></thead><tbody><tr><td>热</td><td>持续解码 10 分钟后速度可降约 38%；充电时更明显</td><td>需要热感知调度；投机/长输出必须可降级</td></tr><tr><td>生命周期</td><td>后台 Metal 受限、KV 需要重建、上下文要截断</td><td>需要 prefix/KV 复用与会话状态管理</td></tr><tr><td>隐私</td><td>学生日程、成绩、答卷不出设备</td><td>记忆默认本地加密；不把个人事实写进权重</td></tr></tbody></table>
+<h3>1.2 开源组件的共同缺口</h3>
+<table><thead><tr><th>投机解码</th><th>llama.cpp 支持 draft-simple、EAGLE3、MTP、DFlash、ngram；MNN DFlash 2.09×</th><th>按长文本自由生成设计；不处理热/内存/工具/grammar；外挂草稿复制全量 KV；缺少移动端策略层</th></tr></thead><tbody><tr><td>新模型</td><td>LFM3-1.7B 混合架构、1GB 4bit、256K；Qwen3.5-2B 带 MTP</td><td>厂商自评多；中文/工具/许可不统一；缺少手机热数据；LFM3 实际没有 MTP 头</td></tr><tr><td>RAG/记忆</td><td>RAG、RETRO、Atlas、RAFT、Self-RAG、EmbeddingGemma 2、sqlite-vec</td><td>服务器假设；embedding 与 LLM 同时常驻；索引陈旧；检索错导致自信胡说；缺少引用/拒答</td></tr><tr><td>工程栈</td><td>llama.cpp/MNN/MLC 各有一套</td><td>版本碎片化、转换摩擦、没有垂直任务级评测；我们的 <code>tools/llama.cpp</code> 还是脱管快照</td></tr></tbody></table>
+<h3>1.3 为什么必须“联合优化”</h3>
+<p>单点优化会互相抵消：</p>
+<ul><li>投机解码能加速长文本，但在工具调用、JSON/grammar、短回答和高热状态下可能负收益；</li><li>聊天 LoRA 能让回答变长，但会覆盖工具/翻译行为；</li><li>加 RAG 能补事实，但会增加 prefill 和内存，并引入检索错误；</li><li>把事实写进权重能提升召回，但删除、纠错和隐私不可控。</li></ul>
+<p>因此，优化目标不能是“单模型跑分最高”，而应是：</p>
+<blockquote><strong>在给定设备、热状态、内存余量和任务类型下，最大化任务成功率与用户可用性，同时保持证据可审计。</strong></blockquote>
+<hr>
+<h2>2. 现状基线</h2>
+<h3>2.1 闲聊体验</h3>
+<p>40 条日常问题，固定 chat system，温度 0.7：</p>
+<table><thead><tr><th>1.7B</th><th>38.8</th><th>77.5%</th><th><strong>159.0</strong></th><th><strong>3.7</strong></th><th><strong>0%</strong></th></tr></thead><tbody><tr><td>0.6B</td><td>57.6</td><td>75.0%</td><td><strong>163.4</strong></td><td><strong>4.0</strong></td><td><strong>0%</strong></td></tr></tbody></table>
+<p>口径说明：</p>
+<ul><li>训练前为旧 SFT17/SFT3B + chat system；v2 为 SFT34-chat-v2，<code>enable_thinking=false</code>，与 App 真实推理口径一致。</li><li>40 题中与训练模板精确重合的 4 条已从训练集剔除；但主题仍有覆盖，指标应理解为“域内回归”，不是完全开放域泛化。</li><li>长度不是质量。0.6B v2 仍有事实/逻辑错误（例如把上海上午安排成看日落、睡眠建议出现不自然表述）；1.7B v2 明显更稳，但仍会犯事实错误。</li></ul>
+<p>工具/翻译冒烟（<code>enable_thinking=false</code>）：</p>
+<ul><li>1.7B/0.6B 均能在带日期锚点时正确发出 <code>add_calendar_event</code>；</li><li>中译英“快递到哪了”均正确；</li><li>完整 40 题工具/60 题日期回归尚未重跑，不能宣称“全量不回退”。</li></ul>
+<h3>2.2 FRQ 判分</h3>
+<p>真实 OCR 样卷 87 页 / 192 个 unit：</p>
+<table><thead><tr><th>met / wrong / needsHuman / notShown</th><th>122 / 48 / 22 / 0</th></tr></thead><tbody><tr><td>manual met</td><td>59/87</td></tr><tr><td>auto met</td><td>63/105</td></tr><tr><td>证书 verified / partial / needsReview / insufficient</td><td>44 / 24 / 17 / 2</td></tr><tr><td>干预率</td><td>11.5%</td></tr><tr><td>复核队列</td><td>70（22 needs + 48 wrong）</td></tr><tr><td>ECF 候选 / 官方明示 / 评审推断</td><td>26 / 0 / 3</td></tr></tbody></table>
+<p>关键原则：<strong>met/wrong 不靠 LLM，模型只做抽取和证据定位；不确定一律 needsHuman。</strong></p>
+<h3>2.3 投机解码实测</h3>
+<p>M5 Air，1.7B SFT20 Q5 + 0.6B SFT20c Q5，temp 0.7，256 token：</p>
+<table><thead><tr><th>1.7B 基线</th><th>—</th><th>24.6 tok/s</th></tr></thead><tbody><tr><td>+0.6B 草稿 n=4</td><td>38.6%</td><td>16.5 tok/s（-33%）</td></tr><tr><td>+0.6B 草稿 n=8</td><td>22.8%</td><td>-62%</td></tr></tbody></table>
+<p>草稿模型单独 149.7 tok/s，仍被逐轮验证与调度开销吃掉。结论：<strong>1.7B + 外挂 0.6B 草稿不做。</strong></p>
+<p>源码事实：</p>
+<ul><li>llama.cpp 已支持 draft-simple、EAGLE3、MTP、DFlash/DSpark、5 种 ngram；</li><li>MTP 只保留 NextN 层 KV，不是外挂草稿的全量 KV；</li><li>LFM3-1.7B 的 286 个权重张量中没有 mtp/eagle/draft，不能用它证明 MTP 趋势；</li><li>Qwen3.5-2B 的 config 有 <code>mtp_num_hidden_layers=1</code> 和 15 个 <code>mtp.*</code> 张量，llama.cpp 用 <code>draft-mtp</code> 支持。</li></ul>
+<hr>
+<h2>3. 联合优化框架</h2>
+<pre><code>用户请求
+  ↓
+任务分类与风险分级
+  ├─ 闲聊 / 学习问答 → chat 适配器
+  ├─ 日历 / 提醒 / 翻译 / 摘要 → tool 适配器
+  └─ FRQ 判分 → 证据抽取 + rubric verifier
+  ↓
+EngineKit Runtime
+  ├─ KV / prefix 复用
+  ├─ ngram / MTP / 外部草稿策略
+  ├─ 热 / 内存 / 生命周期治理
+  └─ 工具调用与 grammar 约束
+  ↓
+基座模型 0.6B / 1.7B / 未来 MTP 基座
+  ↕ 结构化记忆（可选向量索引）
+  ↓
+证书 / 复核队列 / 移动 Pareto 指标</code></pre>
+<h3>3.1 五层职责</h3>
+<table><thead><tr><th>L1 基座</th><th>中文对话、指令跟随、工具格式</th><th>不承担世界知识记忆；不直接出分</th></tr></thead><tbody><tr><td>L2 运行时</td><td>复用、投机、热/内存调度</td><td>不为单次请求牺牲稳定性</td></tr><tr><td>L3 适配器</td><td>chat/tool/FRQ 行为切换</td><td>不把工具样本混进闲聊分布</td></tr><tr><td>L4 记忆</td><td>个人事实、来源、时效、删除</td><td>不把个人事实写进权重</td></tr><tr><td>L5 验证</td><td>rubric verifier、证书、复核</td><td>不用相似度或 LLM 直接判分</td></tr></tbody></table>
+<h3>3.2 六条设计原则</h3>
+<ol><li><strong>任务感知优先于模型规模</strong>：0.6B 做快速档，1.7B 做默认档，高风险问题路由到 1.7B。</li><li><strong>确定性优先于生成</strong>：日期、单位、分数、证书交给规则/验证器。</li><li><strong>内存与热是第一约束</strong>：任何加速手段都必须有降级开关。</li><li><strong>先复用后投机</strong>：KV/prefix 复用通常比草稿模型更稳。</li><li><strong>先结构化记忆后向量库</strong>：个人事实用 SQLite 事实表，向量库只做语义兜底。</li><li><strong>可回滚、可审计</strong>：模型、适配器、索引、ECF 决策都必须有版本和回滚点。</li></ol>
+<hr>
+<h2>4. 关键技术方案</h2>
+<h3>4.1 闲聊与任务适配器</h3>
+<p><strong>数据配方（v2）</strong></p>
+<table><thead><tr><th>1.7B</th><th>1100</th><th>1200</th><th>2175 train / 114 val</th></tr></thead><tbody><tr><td>0.6B</td><td>900</td><td>1000</td><td>1799 train / 94 val</td></tr></tbody></table>
+<ul><li>固定 chat system：默认 2–5 句，先回答再补充，不确定直接说明；</li><li>chat 样本平均 166 字、3.8 句、0 条一句话；</li><li>工具/翻译保留原 system；推理时 chat 与 tool 不混用同一 system；</li><li><code>enable_thinking=false</code> 必须训练/推理一致，否则工具触发会漂移。</li></ul>
+<p><strong>角色分工</strong></p>
+<ul><li>1.7B：默认聊天、复杂解释、健康/学习建议的谨慎回答；</li><li>0.6B：快速闲聊、简单知识、路由/工具参数；不承担医疗、法律、复杂推理；</li><li>高风险问题：规则升级到 1.7B，或直接拒答/建议咨询专业人士。</li></ul>
+<h3>4.2 运行时：先复用，后投机</h3>
+<p><strong>P0：KV/prefix 复用</strong></p>
+<ul><li>对固定 system、长 rubric、重复对话前缀做 prefix cache；</li><li>目标：FRQ 的长 prefill 和聊天多轮的首 token 延迟下降；</li><li>这是最稳的收益，不依赖新模型。</li></ul>
+<p><strong>P1：ngram / prompt lookup</strong></p>
+<ul><li>不引入第二个模型，内存约 16MB；</li><li>适合重复模板、长 system、结构化文本；</li><li>工具调用、JSON/grammar、短回答、热压力高时关闭。</li></ul>
+<p><strong>P1：移动感知投机调度器</strong></p>
+<p>输入：</p>
+<ul><li>任务类型：chat / tool / FRQ；</li><li>预计输出长度；</li><li>是否 grammar/JSON/工具；</li><li>热状态、内存余量；</li><li>最近接受率。</li></ul>
+<p>策略：</p>
+<table><thead><tr><th>tool_call / JSON / grammar</th><th>关闭投机</th></tr></thead><tbody><tr><td>预计输出 &lt;100 token</td><td>关闭</td></tr><tr><td>thermal serious/critical 或内存不足</td><td>关闭/降级</td></tr><tr><td>自由长回答、temp≤0.3</td><td>ngram，n_max=4，按接受率调整</td></tr><tr><td>连续 50 次接受率 &lt;25%</td><td>自动降级或关闭</td></tr><tr><td>带 MTP 的基座可用</td><td>评估 draft-mtp，仅保留 NextN KV</td></tr></tbody></table>
+<p><strong>P2：MTP/DFlash/EAGLE3</strong></p>
+<ul><li>需要换基座或训练小头；</li><li>需要 C++ shim 接 NextN/隐状态；</li><li>只在 1.7B/4B 以上、长输出、冷机、非 grammar 场景评估；</li><li>不以“趋势”作为上线理由，只以真机 P50/P90、内存、热和任务成功率为准。</li></ul>
+<h3>4.3 记忆：结构化优先</h3>
+<p><strong>P0：结构化事实表</strong></p>
+<pre><code>Fact(id, subject, predicate, value, source, confidence, created_at, expires_at)</code></pre>
+<ul><li>显式写入确认；支持查看/删除/过期；</li><li>召回：最近 N 轮 + 实体匹配 + 规则优先级；</li><li>注入 100–200 token；低置信不注入；</li><li>默认本地存储，敏感字段加密。</li></ul>
+<p><strong>P1：向量库探针</strong></p>
+<ul><li>仅用于“几百条历史里找语义相近段”；</li><li>1–10 万块，300–500 token/块，10–15% 重叠；</li><li>存 doc/page/offset，必须可引用；</li><li>低分拒答；换 embedding 必须重建索引；</li><li>不把向量相似度当事实正确率。</li></ul>
+<p><strong>训练边界</strong></p>
+<ul><li>训练“要不要查、query 改写、引用、拒答”；</li><li>不训练世界知识，不把个人事实写进权重；</li><li>0.6B 只做路由/工具参数，1.7B 做阅读与引用。</li></ul>
+<h3>4.4 FRQ 判分与 RAG 边界</h3>
+<ul><li>证据链：OCR → 步骤/表达式抽取 → rubric claim → 确定性 verifier → 证书；</li><li>RAG 只提供 rubric 原文、评分点、样例、OCR 证据定位；</li><li>不由检索片段直接出分；</li><li>不补造学生未写的步骤；</li><li>不用相似度当判据；</li><li>ECF 只做 reviewer-inferred 预览，官方明示为 0 条时不并入正式分。</li></ul>
+<hr>
+<h2>5. 评测体系：移动 Pareto</h2>
+<h3>5.1 指标</h3>
+<table><thead><tr><th>闲聊</th><th>平均字数、句数、一句话率、复读率、事实抽检</th></tr></thead><tbody><tr><td>工具</td><td>40 题发射/JSON/schema/正确工具/日期</td></tr><tr><td>日期</td><td>60 题 + 边界题</td></tr><tr><td>FRQ</td><td>unit 状态、证书、ECF、复核队列</td></tr><tr><td>运行时</td><td>P50/P90 首 token、解码 tok/s、峰值内存</td></tr><tr><td>热</td><td>10 分钟持续解码降幅、thermal 状态时间线</td></tr><tr><td>质量</td><td>人工抽检 20 条/轮，错误分类</td></tr></tbody></table>
+<h3>5.2 验收门槛</h3>
+<ul><li>1.7B chat：中位 ≥3 句，一句话率 &lt;10%，工具/日期不回退；</li><li>0.6B chat：中位 ≥2 句，一句话率 &lt;25%，只做快速档；</li><li>投机：P50 解码 +20%，P90 不劣化，峰值内存 +≤1.2GB，工具/FRQ 不降；</li><li>记忆：注入 ≤200 token，低分拒答，删除可验证；</li><li>FRQ：证书不降级，ECF 不自动改分。</li></ul>
+<hr>
+<h2>6. 路线图</h2>
+<h3>P0（1–2 周）：把聊天体验落地</h3>
+<ul><li>1.7B v2 默认聊天；0.6B v2 快速档；</li><li>单模型聊天注入固定 system；工具/翻译保持原 system；</li><li>完成工具/日期/翻译回归；</li><li>启动 KV/prefix 复用探针。</li></ul>
+<p><strong>退出条件</strong>：1.7B 中位 ≥3 句、一句话率 &lt;10%；工具/日期无回退；否则不切默认。</p>
+<h3>P1（3–6 周）：移动感知投机 + 结构化记忆</h3>
+<ul><li>补 batch 验证、逐位置 logits、partial KV rollback；</li><li>ngram/prompt lookup + 热/内存/工具/grammar 策略；</li><li>SQLite 事实表 + FTS5 + 引用/删除；</li><li>iPhone 16/17/18 三机 Pareto。</li></ul>
+<p><strong>退出条件</strong>：P50 +10% 或 P90 明显改善；峰值内存 +≤1.2GB；否则存档负结果。</p>
+<h3>P2（6–12 周）：MTP 基座与向量库探针</h3>
+<ul><li>Qwen3.5-2B（MTP）A/B；C++ shim 接 NextN；</li><li>共享基座 + chat/tool 适配器；</li><li>向量库只做 1–10 万块个人知识探针；</li><li>FRQ 证据 RAG 评估。</li></ul>
+<p><strong>退出条件</strong>：MTP 在目标设备冷机、长输出、非 grammar 场景有稳定收益；否则不换基座。</p>
+<hr>
+<h2>7. 风险与对策</h2>
+<table><thead><tr><th>0.6B 事实/逻辑错误</th><th>用户体验与信任</th><th>0.6B 只做快速档；高风险路由 1.7B/拒答</th></tr></thead><tbody><tr><td>聊天 LoRA 覆盖工具</td><td>日历/翻译失效</td><td>工具/翻译回放 ≥50%；no-think 一致；回归门禁</td></tr><tr><td>投机负收益</td><td>速度下降、热变差</td><td>策略层开关；先 ngram/KV；严格 kill 门槛</td></tr><tr><td>RAG 检索错</td><td>自信胡说</td><td>引用/低分拒答/结构化优先；不直接判分</td></tr><tr><td>模型许可/格式</td><td>不能分发</td><td>逐模型审许可证；GGUF 转换与版本钉住</td></tr><tr><td>评测泄漏</td><td>指标虚高</td><td>精确重合题剔除；新增开放域 20 题；人工抽检</td></tr><tr><td>版本漂移</td><td>行为不可复现</td><td>模型/适配器/llama.cpp/索引全部版本化</td></tr></tbody></table>
+<hr>
+<h2>8. 非目标</h2>
+<ul><li>不做通用云端大模型；</li><li>不在本轮把 4B 放上手机；</li><li>不把世界知识写进权重；</li><li>不用 LLM 直接判 FRQ 分数；</li><li>不默认上向量库；</li><li>不把“榜单第一”当结论。</li></ul>
+<hr>
+<h2>9. 结论</h2>
+<p>移动端本地 LLM 的下一阶段，不是“再大一点”，而是“更懂任务、更懂设备、更能证明”。</p>
+<p>我们的路线是：</p>
+<blockquote><strong>用一个移动运行时，把闲聊、工具、记忆、投机和判分证书放进同一条链路；不追求单点最快，追求在真实手机上最可信、最可用。</strong></blockquote>
+<p>如果只能做一件事：先把 1.7B v2 聊天落地，再用 ngram/KV 复用做移动投机策略；外挂 0.6B 草稿不做，MTP 等换基座再评估。</p>
+<hr>
+<h2>附录 A：关键源码与产物</h2>
+<ul><li>聊天数据/评测：<code>train/synthesize/synthesize_chat.py</code>、<code>scripts/chat_probe.py</code></li><li>训练：<code>train/training/run_sft34_chat_lora.sh</code>、<code>post_sft34_chat.sh</code></li><li>运行时：<code>engine/Sources/EngineKit/EngineCore.swift</code>、<code>CLLaMA/ContextHandle.swift</code></li><li>FRQ：<code>docs/plans/rubric-as-code.md</code>、<code>train/eval/private/rubric_as_code_20261129/</code></li><li>投机源码：<code>tools/llama.cpp/common/speculative.cpp</code></li></ul>
+<h2>附录 B：术语</h2>
+<ul><li><strong>0.6B / 1.7B</strong>：本文均指基于 Qwen3 继续训练并量化的模型，不是从零自研。</li><li><strong>MTP</strong>：Multi-Token Prediction，模型内多 token 预测头；</li><li><strong>DFlash / EAGLE3</strong>：基于 target 隐状态的训练小头投机；</li><li><strong>draft-simple</strong>：外挂草稿模型 + 目标模型验证；</li><li><strong>ngram / prompt lookup</strong>：无草稿模型的检索式投机；</li><li><strong>ECF</strong>：Error Carried Forward，沿用上游错误值的一致性给分；</li><li><strong>Pareto</strong>：速度、内存、热、质量之间的多目标权衡。</li></ul>
+<h2>参考</h2>
+<ul><li><a href="https://www.liquid.ai/blog/lfm3">Liquid AI, LFM3（2026-10-27）</a></li><li><a href="https://huggingface.co/LiquidAI/LFM3-1.7B">LFM3-1.7B 官方模型卡</a></li><li><a href="https://huggingface.co/Qwen/Qwen3.5-2B">Qwen3.5-2B 官方模型卡</a></li><li><a href="https://github.com/ggml-org/llama.cpp/blob/master/common/speculative.cpp">llama.cpp speculative.cpp</a></li><li><a href="https://github.com/ggml-org/llama.cpp/blob/master/docs/speculative.md">llama.cpp speculative docs</a></li><li><a href="https://github.com/alibaba/MNN/releases">MNN 3.6.2 release</a></li><li><a href="https://github.com/alibaba/MNN/discussions/4355">MNN EAGLE3 discussion</a></li><li><a href="https://arxiv.org/abs/2005.11401">RAG（Lewis et al., 2020）</a></li><li><a href="https://deepmind.google/discover/blog/improving-language-models-by-retrieving-from-trillions-of-tokens/">RETRO（DeepMind, 2021）</a></li><li><a href="https://arxiv.org/abs/2208.03299">Atlas（Izacard et al., 2022）</a></li><li><a href="https://arxiv.org/abs/2403.10131">RAFT（2024）</a></li><li><a href="https://arxiv.org/abs/2310.11511">Self-RAG（2023）</a></li><li><a href="https://huggingface.co/google/embeddinggemma-2">EmbeddingGemma 2</a></li><li><a href="https://github.com/asg017/sqlite-vec">sqlite-vec</a></li><li><a href="https://docs.objectbox.io/on-device-vector-search">ObjectBox on-device vector search</a></li></ul>
+<footer>EngineKit 技术白皮书 v1.0 · 2026-12-01 · 内部技术讨论稿</footer>
+</div></body></html>

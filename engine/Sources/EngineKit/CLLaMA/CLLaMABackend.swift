@@ -7,6 +7,7 @@ internal enum CLLaMAError: Error, CustomStringConvertible {
     case decodeFailed(Int32)
     case tokenizeFailed
     case samplerInitFailed
+    case grammarInitFailed
 
     var description: String {
         switch self {
@@ -20,6 +21,8 @@ internal enum CLLaMAError: Error, CustomStringConvertible {
             return "分词失败"
         case .samplerInitFailed:
             return "采样器初始化失败"
+        case .grammarInitFailed:
+            return "GBNF 语法初始化失败"
         }
     }
 }

@@ -1,0 +1,322 @@
+[
+ {
+  "id": "L1-01",
+  "category": "L1",
+  "topic": "代入求值",
+  "problem": "设 $f(x)=3x^2-4x+5$，求 $f(7)$。",
+  "expected": "124.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L1-02",
+  "category": "L1",
+  "topic": "解一元一次方程",
+  "problem": "解方程 $5x-12=38$。",
+  "expected": "10.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L1-03",
+  "category": "L1",
+  "topic": "幂运算",
+  "problem": "计算 $3^4-2^5$。",
+  "expected": "49.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L1-04",
+  "category": "L1",
+  "topic": "平均数",
+  "problem": "求数据 $12,18,9,15,21$ 的平均数。",
+  "expected": "15.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L1-05",
+  "category": "L1",
+  "topic": "特殊角三角函数",
+  "problem": "计算 $\\sin(\\pi/6)+\\cos(\\pi/3)$。",
+  "expected": "1.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L1-06",
+  "category": "L1",
+  "topic": "组合数",
+  "problem": "计算 $\\binom{7}{2}$。",
+  "expected": "21.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L1-07",
+  "category": "L1",
+  "topic": "指数方程",
+  "problem": "解方程 $2^x=32$。",
+  "expected": "5.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L1-08",
+  "category": "L1",
+  "topic": "三角形面积",
+  "problem": "三角形底边长为 14，对应高为 9，求面积。",
+  "expected": "63.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 1
+ },
+ {
+  "id": "L2-01",
+  "category": "L2",
+  "topic": "复合函数值",
+  "problem": "设 $f(x)=2x^2-3x+1$，先求 $f(4)$，再求 $f(f(4))$。",
+  "expected": "820.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L2-02",
+  "category": "L2",
+  "topic": "解方程后求值",
+  "problem": "解方程 $3x+5=20$，再求 $x^2+2x$ 的值。",
+  "expected": "35.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L2-03",
+  "category": "L2",
+  "topic": "两点式求值",
+  "problem": "直线经过 $(2,5)$ 与 $(6,13)$，求 $x=10$ 时的 $y$ 值。",
+  "expected": "21.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L2-04",
+  "category": "L2",
+  "topic": "求导后代入",
+  "problem": "设 $f(x)=x^3-3x$，求 $f'(2)$。",
+  "expected": "9.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L2-05",
+  "category": "L2",
+  "topic": "无放回概率",
+  "problem": "袋中有 4 个红球和 6 个蓝球，不放回地依次取 2 个，求先红后蓝的概率。",
+  "expected": "0.2666666666666666",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L2-06",
+  "category": "L2",
+  "topic": "平均数反推",
+  "problem": "5 个数的平均数是 12，其中前 4 个数的和是 40，求第 5 个数。",
+  "expected": "20.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L2-07",
+  "category": "L2",
+  "topic": "时间换算",
+  "problem": "3 小时 45 分钟等于多少分钟？再除以 15，结果是多少？",
+  "expected": "15.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L2-08",
+  "category": "L2",
+  "topic": "求导后代入（多项式）",
+  "problem": "设 $f(x)=4x^3-2x^2+7x-9$，求 $f'(2)$。",
+  "expected": "47.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 2
+ },
+ {
+  "id": "L3-01",
+  "category": "L3",
+  "topic": "方程组后求平方和",
+  "problem": "解方程组 $2x+y=11$，$x-y=1$，再求 $x^2+y^2$。",
+  "expected": "25.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 3
+ },
+ {
+  "id": "L3-02",
+  "category": "L3",
+  "topic": "切线后求值",
+  "problem": "设 $f(x)=x^3-2x$，求曲线在 $x=2$ 处的切线，再求该切线在 $x=3$ 处的 $y$ 值。",
+  "expected": "14.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 4
+ },
+ {
+  "id": "L3-03",
+  "category": "L3",
+  "topic": "连续百分比",
+  "problem": "一个量先增加 12%，再减少 10%，再增加 5%，净增加百分之几？",
+  "expected": "5.840000000000025",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 3
+ },
+ {
+  "id": "L3-04",
+  "category": "L3",
+  "topic": "加权平均",
+  "problem": "三次成绩 80、90、85，权重分别为 0.2、0.3、0.5，求加权平均。",
+  "expected": "85.5",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 3
+ },
+ {
+  "id": "L3-05",
+  "category": "L3",
+  "topic": "直角三角形比值",
+  "problem": "直角三角形两直角边为 6 和 8，求面积与周长之比。",
+  "expected": "1.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 4
+ },
+ {
+  "id": "L3-06",
+  "category": "L3",
+  "topic": "骰子概率",
+  "problem": "掷两枚公平骰子，求点数之和为偶数且大于 6 的概率。",
+  "expected": "0.25",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 4
+ },
+ {
+  "id": "L3-07",
+  "category": "L3",
+  "topic": "等差数列",
+  "problem": "等差数列首项为 3、公差为 4，求前 10 项的和。",
+  "expected": "210.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 3
+ },
+ {
+  "id": "L3-08",
+  "category": "L3",
+  "topic": "复合函数",
+  "problem": "设 $g(x)=2x+1$，$f(x)=x^2-3$，求 $g(f(2))$。",
+  "expected": "3.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 3
+ },
+ {
+  "id": "L4-01",
+  "category": "L4",
+  "topic": "约束最值",
+  "problem": "长方形周长为 40，求它的最大面积。",
+  "expected": "100.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 5
+ },
+ {
+  "id": "L4-02",
+  "category": "L4",
+  "topic": "多阶段价格",
+  "problem": "一件商品进价 80 元，先加价 25%，再打八折，然后加 8% 的税，最后减 5 元优惠券，求最终价格。",
+  "expected": "81.39999999999998",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 5
+ },
+ {
+  "id": "L4-03",
+  "category": "L4",
+  "topic": "曲线与坐标轴围面积",
+  "problem": "设 $f(x)=x^2-4x+3$，求它与 $x$ 轴在两根之间围成的面积。",
+  "expected": "1.333333333333334",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 5
+ },
+ {
+  "id": "L4-04",
+  "category": "L4",
+  "topic": "复利与税",
+  "problem": "1000 元按年利率 5% 复利 3 年，利息需缴 10% 的税，求税后本息合计。",
+  "expected": "1141.8624999999993",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 5
+ },
+ {
+  "id": "L4-05",
+  "category": "L4",
+  "topic": "三次函数极值",
+  "problem": "设 $f(x)=2x^3-3x^2-12x+5$，求它的极大值。",
+  "expected": "12.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 6
+ },
+ {
+  "id": "L4-06",
+  "category": "L4",
+  "topic": "水管问题",
+  "problem": "A 管 6 小时注满水池，B 管 4 小时注满。先开 A 管 2 小时，再两管同开 1 小时，然后关 A、B 继续注满，求总时间。",
+  "expected": "4.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 5
+ },
+ {
+  "id": "L4-07",
+  "category": "L4",
+  "topic": "总体标准差",
+  "problem": "求数据 $4,8,6,10,12$ 的总体标准差。",
+  "expected": "2.8284271247461916",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 5
+ },
+ {
+  "id": "L4-08",
+  "category": "L4",
+  "topic": "无限反弹总路程",
+  "problem": "球从 20 米高处落下，每次反弹高度为前一次的 60%，求直到停止时的总路程。",
+  "expected": "80.0",
+  "answer_type": "num",
+  "tol": 1e-06,
+  "steps": 5
+ }
+]

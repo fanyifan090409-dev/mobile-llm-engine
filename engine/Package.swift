@@ -39,7 +39,8 @@ let targets: [Target] = [
     ),
     .testTarget(
         name: "EngineKitTests",
-        dependencies: ["EngineKit", "CLLaMA"]
+        dependencies: ["EngineKit", "CLLaMA"],
+        resources: [.process("Resources")]
     ),
 ]
 

@@ -1,0 +1,15 @@
+# FRQ 多小问抽取 JSON：parts[A-D]，每部分 steps + final_answer
+root ::= "{" ws "\"parts\"" ws ":" ws parts ws "}" ws
+
+parts ::= "[" ws (part (ws "," ws part)*)? ws "]"
+part ::= "{" ws "\"part\"" ws ":" ws partid ws "," ws "\"steps\"" ws ":" ws steps ws "," ws "\"final_answer\"" ws ":" ws final ws "}"
+partid ::= "\"A\"" | "\"B\"" | "\"C\"" | "\"D\""
+
+steps ::= "[" ws (step (ws "," ws step)*)? ws "]"
+step ::= "{" ws "\"id\"" ws ":" ws string ws "," ws "\"text\"" ws ":" ws string ws "," ws "\"expressions\"" ws ":" ws expressions ws "}"
+expressions ::= "[" ws (string (ws "," ws string)*)? ws "]"
+final ::= string | "null"
+
+string ::= "\"" ( [^"\\\n\r\t] | escaped )* "\""
+escaped ::= "\\\\" | "\\\"" | "\\/" | "\\u" [0-9a-fA-F]{4}
+ws ::= [ \t\n]*
