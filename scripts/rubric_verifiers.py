@@ -61,7 +61,7 @@ def _plausible(raw: str, expr) -> bool:
             return False
         if "|" in raw and not expr.has(sp.Abs):
             return False
-        if ("√" in raw or "\\sqrt" in raw):
+        if ("√" in raw or "\\sqrt" in raw or re.search(r"\bsqrt\s*[\(\d]", raw)):
             has_sqrt = any(isinstance(node, sp.Pow) and node.exp == sp.Rational(1, 2)
                            for node in sp.preorder_traversal(expr))
             if not has_sqrt:

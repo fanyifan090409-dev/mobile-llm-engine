@@ -220,12 +220,29 @@ def grade_task(task: dict, solution: dict, subjective: bool = False) -> dict:
 
     results = [evaluate_unit(unit, solution) for unit in units]
     statuses = {row["unit"]: row["status"] for row in results}
+    # mustHaveEarned 是硬门槛：前置评分点未拿到时，后续点不能自动给分
+    for unit, row in zip(units, results):
+        required = unit.get("mustHaveEarned") or []
+        if not required:
+            continue
+        row["mustHaveEarned"] = list(required)
+        unmet = [dep for dep in required if statuses.get(dep) != "met"]
+        if unmet and row["status"] != "needsHuman":
+            row.update(gateBaseStatus=row["status"],
+                       gateBaseAwardedPoints=row["awardedPoints"],
+                       gateBaseDetail=row["detail"],
+                       gateBaseVerifier=row["verifier"],
+                       gateBaseCert=row.get("cert", {}),
+                       status="needsHuman", awardedPoints=0.0,
+                       detail=f"前置评分点未拿到：{', '.join(unmet)}",
+                       verifier="prerequisiteGate")
+    statuses = {row["unit"]: row["status"] for row in results}
     awarded = sum(row["awardedPoints"] for row in results)
     max_points = sum(row["maxPoints"] for row in results)
 
     missing = []
     for unit in units:
-        for dep in unit.get("dependsOn") or []:
+        for dep in (unit.get("dependsOn") or []) + (unit.get("mustHaveEarned") or []):
             if statuses.get(dep) in ("notShown", "wrong", "needsHuman"):
                 missing.append(dep)
     missing = sorted(set(missing))
@@ -243,6 +260,41 @@ def grade_task(task: dict, solution: dict, subjective: bool = False) -> dict:
     return {"statuses": statuses, "certificate": certificate,
             "awardedPoints": awarded, "maxPoints": max_points,
             "missingPrerequisites": missing, "units": results}
+
+
+def refresh_prerequisite_gates(units: list[dict]) -> int:
+    """人工回填后重算 mustHaveEarned：前置 met 则恢复自动结论，否则保持 gate。"""
+    changed = 0
+    statuses = {unit["unit"]: unit["status"] for unit in units}
+    for unit in units:
+        required = unit.get("mustHaveEarned") or []
+        if not required:
+            continue
+        # 人审结论优先于自动 gate，不能被前置状态覆盖
+        if (unit.get("cert") or {}).get("source") == "human_review":
+            continue
+        unmet = [dep for dep in required if statuses.get(dep) != "met"]
+        if unmet:
+            if unit["status"] != "needsHuman":
+                unit.setdefault("gateBaseStatus", unit["status"])
+                unit.setdefault("gateBaseAwardedPoints", unit["awardedPoints"])
+                unit.setdefault("gateBaseDetail", unit.get("detail", ""))
+                unit.setdefault("gateBaseVerifier", unit.get("verifier", ""))
+                unit.setdefault("gateBaseCert", unit.get("cert", {}))
+                unit.update(status="needsHuman", awardedPoints=0.0,
+                            detail=f"前置评分点未拿到：{', '.join(unmet)}",
+                            verifier="prerequisiteGate")
+                changed += 1
+        elif unit.get("verifier") == "prerequisiteGate" and "gateBaseStatus" in unit:
+            unit.update(status=unit["gateBaseStatus"],
+                        awardedPoints=unit.get("gateBaseAwardedPoints", 0.0),
+                        detail=unit.get("gateBaseDetail", ""),
+                        verifier=unit.get("gateBaseVerifier", ""),
+                        cert=unit.get("gateBaseCert", {}))
+            changed += 1
+        if "mustHaveEarned" in unit:
+            statuses[unit["unit"]] = unit["status"]
+    return changed
 
 
 def compare(actual: dict, expected: dict) -> dict:

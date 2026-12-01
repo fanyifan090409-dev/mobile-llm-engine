@@ -37,6 +37,9 @@ def run_verifier_cases():
     expect("numeric/unit-tail", rv.verify_numeric("12.305 厘米/秒", "12.305", 5e-4), "verified")
     expect("numeric/decimal-comma", rv.verify_numeric("8,25", "8.25", 5e-4), "verified")
     expect("numeric/leading-dot", rv.verify_numeric(".15", "0.15", 5e-4), "verified")
+    expect("numeric/sqrt-ascii", rv.verify_numeric("sqrt(37)", "37^(1/2)"), "verified")
+    expect("numeric/sqrt-unicode", rv.verify_numeric("√37", "37^(1/2)"), "verified")
+    expect("numeric/sqrt-not-plain", rv.verify_numeric("37", "37^(1/2)"), "refuted")
     expect("numeric/thousands-comma", rv.verify_numeric("1,252", "1252", 5e-4), "unknown")
     expect("numeric/stated-at", rv.verify_numeric("C'(t)=1.282 at t=2.154", "2.154", 5e-4), "verified")
     expect("numeric/unparsable", rv.verify_numeric("不会做", "1", 5e-4), "unknown")
@@ -56,6 +59,9 @@ def run_verifier_cases():
     expect("symbolic/simplify", rv.verify_symbolic("x+x", "2*x"), "verified")
     expect("symbolic/refute", rv.verify_symbolic("x²", "x³"), "refuted")
     expect("symbolic/fraction-decimal", rv.verify_symbolic("1/2", "0.5"), "verified")
+    expect("symbolic/parenthesized-exponent",
+           rv.verify_symbolic("(x-1)^(4/3)", "(x-1)^(4/3)"), "verified")
+    expect("symbolic/sqrt-ftc", rv.verify_symbolic("√(1+6²)", "37^(1/2)"), "verified")
     full_t2 = "-1 + 2*(x-1) - (9/2)*(x-1)^2"
     expect("symbolic/subset-full-poly",
            rv.verify_symbolic(full_t2, "-1 + 2*(x-1)", mode="subset", basis="x-1"),
@@ -240,10 +246,42 @@ def run_part_report_cases():
           str(part["flags"]))
 
 
+def run_prerequisite_gate_cases():
+    from grade_rubric import grade_task
+    task = {
+        "taskId": "TEST-GATE",
+        "title": "mustHaveEarned 硬门槛",
+        "units": [
+            {"id": "P5", "kind": "numeric", "title": "过程", "points": 1,
+             "evidenceTarget": "steps", "expected": {"ref": "literal", "value": "1252"},
+             "tolerance": {"abs": 5e-4}, "dependsOn": []},
+            {"id": "P6", "kind": "numeric", "title": "答案", "points": 1,
+             "evidenceTarget": "finalAnswer", "expected": {"ref": "literal", "value": "1252"},
+             "tolerance": {"abs": 5e-4}, "dependsOn": [], "mustHaveEarned": ["P5"]},
+        ],
+    }
+    blocked = grade_task(task, {"steps": [], "finalAnswer": "1252"})
+    check("gate/prerequisite-unmet", blocked["statuses"]["P6"] == "needsHuman",
+          blocked["statuses"]["P6"])
+    check("gate/prerequisite-zero", blocked["units"][1]["awardedPoints"] == 0,
+          str(blocked["units"][1]))
+    blocked["units"][0].update(status="met", awardedPoints=1.0,
+                               cert={"source": "human_review"})
+    from grade_rubric import refresh_prerequisite_gates
+    refresh_prerequisite_gates(blocked["units"])
+    check("gate/human-decision-restores", blocked["units"][1]["status"] == "met",
+          blocked["units"][1]["status"])
+    allowed = grade_task(task, {"steps": [{"id": "s1", "text": "1252", "expressions": ["1252"]}],
+                                "finalAnswer": "1252"})
+    check("gate/prerequisite-met", allowed["statuses"]["P6"] == "met",
+          allowed["statuses"]["P6"])
+
+
 def main() -> int:
     run_verifier_cases()
     run_compile_gate()
     run_missing_evidence_cases()
+    run_prerequisite_gate_cases()
     run_candidate_policy_cases()
     run_part_report_cases()
     failed = [row for row in CASES if not row[1]]

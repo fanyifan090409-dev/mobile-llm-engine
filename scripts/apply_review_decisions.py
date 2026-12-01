@@ -7,6 +7,8 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from grade_rubric import refresh_prerequisite_gates
+
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "train/eval/private/rubric_as_code_20261129"
 
@@ -53,9 +55,23 @@ def main() -> int:
         else:
             row["actual"]["certificate"] = "partial"
 
+    gate_changed = 0
+    for row in report:
+        units = row["actual"]["units"]
+        gate_changed += refresh_prerequisite_gates(units)
+        statuses = {item["unit"]: item["status"] for item in units}
+        row["actual"]["statuses"] = statuses
+        row["actual"]["awardedPoints"] = sum(item["awardedPoints"] for item in units)
+        if any(value == "needsHuman" for value in statuses.values()):
+            row["actual"]["certificate"] = "needsReview"
+        elif all(value == "met" for value in statuses.values()):
+            row["actual"]["certificate"] = "verified"
+        else:
+            row["actual"]["certificate"] = "partial"
+
     Path(args.out).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"applied": applied, "before": dict(before), "after": dict(after),
-                      "out": args.out}, ensure_ascii=False))
+                      "gates_refreshed": gate_changed, "out": args.out}, ensure_ascii=False))
     return 0
 
 
