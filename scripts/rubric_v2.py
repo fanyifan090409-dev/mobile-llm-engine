@@ -154,11 +154,15 @@ def _unit_errors(unit: dict[str, Any]) -> list[str]:
     depends_on = unit.get("dependsOn", [])
     if not isinstance(depends_on, list) or not all(isinstance(d, str) for d in depends_on):
         errors.append(f"{unit_id}: dependsOn 必须是字符串列表")
+    must_have = unit.get("mustHaveEarned", [])
+    if not isinstance(must_have, list) or not all(isinstance(d, str) for d in must_have):
+        errors.append(f"{unit_id}: mustHaveEarned 必须是字符串列表")
     return errors
 
 
 def _cycle_errors(units: list[dict[str, Any]]) -> list[str]:
-    graph = {u.get("id"): list(u.get("dependsOn") or []) for u in units}
+    graph = {u.get("id"): list(u.get("dependsOn") or []) + list(u.get("mustHaveEarned") or [])
+             for u in units}
     visiting: set[str] = set()
     visited: set[str] = set()
 
@@ -210,6 +214,11 @@ def validate_task(task: dict[str, Any], seen_ids: set[str]) -> list[str]:
                 errors.append(f"{task_id}/{unit.get('id')}: dependsOn 指向不存在的 {dep}")
             if dep == unit.get("id"):
                 errors.append(f"{task_id}/{unit.get('id')}: dependsOn 指向自己")
+        for dep in unit.get("mustHaveEarned") or []:
+            if dep not in known:
+                errors.append(f"{task_id}/{unit.get('id')}: mustHaveEarned 指向不存在的 {dep}")
+            if dep == unit.get("id"):
+                errors.append(f"{task_id}/{unit.get('id')}: mustHaveEarned 指向自己")
     errors.extend(f"{task_id}: {e}" for e in _cycle_errors([u for u in units if isinstance(u, dict)]))
     return errors
 

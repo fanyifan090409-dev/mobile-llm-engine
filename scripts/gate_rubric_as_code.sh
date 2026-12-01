@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-PY=.venv/bin/python
+PY=${PY:-.venv/bin/python}
 echo "== compile (10 v1 rubrics) =="
 $PY scripts/compile_rubrics.py
 
@@ -18,6 +18,7 @@ $PY scripts/rubric_paraphrase_pilot.py
 
 echo "== compile official points (48 tasks) =="
 $PY scripts/build_rubrics_from_points.py
+$PY scripts/patch_rubrics_20261201.py
 
 echo "== real OCR x rubric =="
 $PY scripts/grade_real_ocr_rubric.py > /tmp/rubric_gate_m3.log

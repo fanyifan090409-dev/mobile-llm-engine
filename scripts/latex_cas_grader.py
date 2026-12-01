@@ -69,7 +69,15 @@ def sqrt_braces(s):
 def latex_expr(expr):
     """把测试数据里的 Unicode/纯文本表达式转成真正的 LaTeX。"""
     s = expr.replace("−", "-")
+    # parse_latex 会把 ^(1/2) 当成普通括号，静默丢掉指数；先统一成 ^{...}
+    s = re.sub(r"\^\(([^()]*)\)", r"^{\1}", s)
     s = re.sub(r"e\^\(([^)]*)\)", r"e^{\1}", s)
+    # √ 后无括号时 to_latex 会生成 \sqrt37，parse_latex 无法识别
+    s = re.sub(r"√\s*\(([^()]*)\)", r"\\sqrt{\1}", s)
+    s = re.sub(r"√\s*([0-9]+(?:\.[0-9]+)?)", r"\\sqrt{\1}", s)
+    s = re.sub(r"√\s*([A-Za-z])", r"\\sqrt{\1}", s)
+    # ASCII sqrt(x) 直接交给 parse_latex 会被拆成 s*q*r*t(x)
+    s = re.sub(r"\bsqrt\s*\(", r"\\sqrt(", s)
     s = re.sub(r"\(([-+0-9.]+)\)/([-+0-9.]+)", r"\\frac{\1}{\2}", s)
     s = re.sub(r"([0-9.]+)/([0-9.]+)", r"\\frac{\1}{\2}", s)
     s = to_latex(s)

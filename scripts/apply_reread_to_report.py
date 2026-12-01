@@ -40,6 +40,9 @@ def main() -> int:
         for unit in row["actual"]["units"]:
             if unit["unit"] != unit_id:
                 continue
+            # 人工项/ECF 项必须走人工复核，不能被 4B 候选直接抬成 met
+            if unit.get("kind") == "manual":
+                continue
             unit["status"] = "met"
             unit["awardedPoints"] = unit["maxPoints"]
             unit["detail"] = "4B 重读候选通过确定性验证"
