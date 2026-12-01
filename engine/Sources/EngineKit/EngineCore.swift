@@ -9,8 +9,16 @@ public final class EngineCore: LocalEngine {
     private var model: ModelHandle?
     private var ctx: ContextHandle?
     private var thinkTags = false   // 空思考块注入开关，与 ModelSpec.thinkTags 同源（训练模板 enable_thinking 对齐）
+    private var modelFingerprint = "unloaded"
+    private var modelQuant = ""
+    private var prefixCache: PrefixCacheEntry?
     private let queue = DispatchQueue(label: "enginekit.generation", qos: .userInitiated)
     private let registry = ToolRegistry()
+
+    private struct PrefixCacheEntry {
+        let tokens: [llama_token]
+        let key: String
+    }
 
     public init() {
         CLLaMABackend.ensureInitialized()
@@ -72,6 +80,9 @@ public final class EngineCore: LocalEngine {
     private func releaseResources() {
         ctx = nil   // 先释放 ctx（KV），再释放 model（权重）——llama.cpp 要求
         model = nil
+        prefixCache = nil
+        modelFingerprint = "unloaded"
+        modelQuant = ""
     }
 
     private func loadSync(_ spec: ModelSpec) throws {
@@ -82,6 +93,8 @@ public final class EngineCore: LocalEngine {
         model = m
         ctx = c
         thinkTags = spec.thinkTags
+        modelQuant = spec.quant
+        modelFingerprint = PrefixCache.isEnabled ? ModelFingerprint.sha256(fileURL: spec.fileURL) : "prefix-cache-off"
     }
 
     private func runGeneration(_ req: GenerationRequest, _ cont: AsyncThrowingStream<TokenEvent, Error>.Continuation) {
@@ -104,7 +117,8 @@ public final class EngineCore: LocalEngine {
                 prompt = Array(prompt.prefix(sysCount)) + Array(prompt.suffix(keep))
             }
             runGenerationWithPrompt(prompt, model: model, ctx: ctx, req: req, cont: cont,
-                                    activeTools: activeTools, toolMode: toolMode)
+                                    activeTools: activeTools, toolMode: toolMode,
+                                    prefixLength: sysCount)
         } catch {
             cont.finish(throwing: error)
         }
@@ -121,6 +135,16 @@ public final class EngineCore: LocalEngine {
         return [Message(role: "system", content: prompts.joined(separator: "\n\n"))] + messages
     }
 
+    private static func prefixKey(modelFingerprint: String, quant: String, context: Int,
+                                  thinkTags: Bool, tokens: [llama_token]) -> String {
+        var hash: UInt64 = 1469598103934665603
+        for token in tokens {
+            hash ^= UInt64(bitPattern: Int64(token))
+            hash &*= 1099511628211
+        }
+        return "\(modelFingerprint)|\(quant)|\(context)|\(thinkTags)|\(tokens.count)|\(hash)"
+    }
+
     private func runGenerationWithPrompt(
         _ prompt: [llama_token],
         model: ModelHandle,
@@ -128,24 +152,49 @@ public final class EngineCore: LocalEngine {
         req: GenerationRequest,
         cont: AsyncThrowingStream<TokenEvent, Error>.Continuation,
         activeTools: [LocalTool],
-        toolMode: Bool
+        toolMode: Bool,
+        prefixLength: Int
     ) {
         do {
-            // 每轮 generate 都是独立请求：先清空 KV。
-            // 不清理的后果（真机实测）：旧输出残留在上下文里污染后续生成——先是答非所问/模板漏出，
-            // 再退化成重复循环跑满 maxTokens，最终 KV 撑满报 "failed to find a memory slot"
-            ctx.clearMemory()
+            // system/rubric 前缀复用：命中时只裁掉上一轮后缀，保留前缀 KV；否则全量重来。
+            // 前缀固定来自首条 system（工具定义/聊天契约/FRQ rubric），不含用户问题与生成内容。
+            let cacheablePrefix = PrefixCache.isEnabled && prefixLength >= 16 && prefixLength <= prompt.count
+            let prefix = cacheablePrefix ? Array(prompt.prefix(prefixLength)) : []
+            let cacheKey = cacheablePrefix ? Self.prefixKey(
+                modelFingerprint: modelFingerprint, quant: modelQuant,
+                context: Int(ctx.nCtx), thinkTags: thinkTags, tokens: prefix) : ""
+            var prefixHit = false
+            var prefillTokens = prompt.count
+            var cachedPrefixCount = 0
+            if cacheablePrefix, let cache = prefixCache, cache.key == cacheKey,
+               prompt.starts(with: cache.tokens),
+               ctx.dropSuffix(from: Int32(cache.tokens.count)) {
+                prefixHit = true
+                prefillTokens = prompt.count - cache.tokens.count
+                cachedPrefixCount = cache.tokens.count
+            } else {
+                // 每轮 generate 都是独立请求：未命中先清空 KV，避免旧输出残留
+                ctx.clearMemory()
+            }
+
             let sampler = try SamplerHandle.chain(
                 vocab: ctx.vocab,
                 temperature: Float(req.temperature),
                 seed: UInt32.random(in: 0...UInt32.max),
                 grammar: req.grammar)
 
-            // 预填充：整段 prompt 一次 decode，计时算 pp_ts
+            // 预填充：命中时只 decode 后缀，计时算 pp_ts
             let ppStart = DispatchTime.now()
-            try ctx.decode(tokens: prompt)
+            if prefixHit {
+                try ctx.decode(tokens: Array(prompt.dropFirst(cachedPrefixCount)))
+            } else {
+                try ctx.decode(tokens: prompt)
+            }
             let ppSeconds = Self.seconds(since: ppStart)
-            let ppTs = Double(prompt.count) / max(ppSeconds, 0.001)
+            let ppTs = Double(prefillTokens) / max(ppSeconds, 0.001)
+            if cacheablePrefix, !prefixHit {
+                prefixCache = PrefixCacheEntry(tokens: prefix, key: cacheKey)
+            }
 
             // 自回归循环：采样 → 吐字 → 单 token decode；
             // 工具模式下累积文本命中 </tool_call> 即暂停解码，执行工具并把结果回填进上下文续跑
@@ -202,7 +251,11 @@ public final class EngineCore: LocalEngine {
             let stats = TokenEvent.Stats(
                 tokensPerSecond: Double(generated) / max(genSeconds, 0.001),
                 peakMemoryMB: Self.peakRSSMB(),
-                promptTokensPerSecond: ppTs
+                promptTokensPerSecond: ppTs,
+                prefixHit: prefixHit,
+                prefillTokens: prefillTokens,
+                cachedPrefixTokens: cachedPrefixCount,
+                prefillMilliseconds: ppSeconds * 1000
             )
             cont.yield(.stats(stats))
             cont.finish()

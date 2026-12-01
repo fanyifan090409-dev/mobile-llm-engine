@@ -47,6 +47,14 @@ internal final class ContextHandle {
         llama_memory_clear(memory, true)
     }
 
+    // 只保留 [0, position) 的 KV；用于前缀命中时丢掉上一轮 user/生成后缀。
+    // 返回 false 表示 KV 不是可裁剪的连续序列，调用方应退回全量 prefill。
+    @discardableResult
+    func dropSuffix(from position: Int32) -> Bool {
+        guard position > 0 else { return false }
+        return llama_memory_seq_rm(memory, 0, position, -1)
+    }
+
     deinit {
         llama_free(ctx)
     }

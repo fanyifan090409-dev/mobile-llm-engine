@@ -518,6 +518,9 @@ final class DemoModel {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         SlotResolver.isEnabled = (slotsText == "on")
         log.log("确定性槽位：\(SlotResolver.isEnabled ? "on" : "off")")
+        PrefixCache.isEnabled = !FileManager.default.fileExists(
+            atPath: docsForFlags.appendingPathComponent("prefix-cache.off").path)
+        log.log("KV 前缀复用：\(PrefixCache.isEnabled ? "on" : "off")")
         // llama.cpp 内部日志（load 时打印 EOG token 列表等）转发进壳日志——真机排障唯一通道
         CLLaMABackend.logHook = { line in
             DispatchQueue.main.async { AppLog.shared.log("llama: \(line)") }
@@ -1086,8 +1089,10 @@ final class DemoModel {
                 case .stats(let s):
                     messages[idx].statsLine = String(format: "解码 %.1f tok/s · 峰值内存 %d MB",
                                                      s.tokensPerSecond, s.peakMemoryMB)
-                    log.log(String(format: "统计：解码 %.1f tok/s | 预填充 %.1f tok/s | 峰值内存 %d MB",
-                                   s.tokensPerSecond, s.promptTokensPerSecond, s.peakMemoryMB))
+                    log.log(String(format: "统计：解码 %.1f tok/s | 预填充 %.1f tok/s | prefix %@ %d tok | prefill %d tok/%.1fms | 峰值内存 %d MB",
+                                   s.tokensPerSecond, s.promptTokensPerSecond,
+                                   s.prefixHit ? "hit" : "miss", s.cachedPrefixTokens,
+                                   s.prefillTokens, s.prefillMilliseconds, s.peakMemoryMB))
                 }
             }
             // 流结束收尾：把真实终态钉进界面，避免步骤状态悬空
