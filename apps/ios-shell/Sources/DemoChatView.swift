@@ -156,6 +156,11 @@ final class DemoModel {
                     detail: "更小更快，质量低于 1.7B", speed: "实测 119.7 tok/s", weightGB: 0.48),
         ModelOption(file: "qwen3-0.6b-sft3b-IQ4_XS.gguf", shortTitle: "0.6B·IQ4", title: "IQ4_XS · 0.6B",
                     detail: "体积最小，低内存机型优先", speed: "实测 121.1 tok/s", weightGB: 0.45),
+        // v2 聊天模型（sft34-chat-v2）：先入目录不设默认；只有它们注入固定 chat system（见 ChatProfile）
+        ModelOption(file: "qwen3-1.7b-sft34-chat-v2-Q5_K_M.gguf", shortTitle: "1.7B·聊天", title: "Q5_K_M · 1.7B 聊天版",
+                    detail: "日常对话更自然，回答 2–5 句", speed: "速度未实测", weightGB: 1.47),
+        ModelOption(file: "qwen3-0.6b-sft34-chat-v2-Q5_K_M.gguf", shortTitle: "0.6B·聊天", title: "Q5_K_M · 0.6B 聊天版",
+                    detail: "0.6B 聊天档，复杂任务弱", speed: "速度未实测", weightGB: 0.55),
     ]
 
     // 多模型协作配对：领队 SFT20（1.7B）+ 工人 SFT20c（0.6B 日期查表版）。
@@ -681,9 +686,20 @@ final class DemoModel {
         WorkerProfiles.leaderSystemPrompt + "\n" + DateHint.todayLine(for: now)
     }
 
-    private func requestMessages(multi: Bool) -> [Message] {
-        guard multi else { return history }
-        return [Message(role: "system", content: Self.multiModelSystem())] + history
+    private func requestMessages(multi: Bool, usesTools: Bool) -> [Message] {
+        if multi {
+            return [Message(role: "system", content: Self.multiModelSystem())] + history
+        }
+        // v2 聊天模型：日常闲聊注入训练同款 system；工具 system 由 ToolSpec.usagePrompt 在引擎侧注入，
+        // 翻译/摘要保持无 system；旧模型（SFT17/SFT3B）不注入，回退后行为不变
+        guard let file = currentModelURL?.lastPathComponent,
+              ChatProfile.isChatModel(fileName: file) else { return history }
+        let kind = ChatProfile.requestKind(
+            text: history.last(where: { $0.role == "user" })?.content ?? "",
+            usesTools: usesTools)
+        log.log("system 选择：\(kind)（\(file)）")
+        guard let system = ChatProfile.systemPrompt(for: kind) else { return history }
+        return [Message(role: "system", content: system)] + history
     }
 
     func setMultiModel(_ enabled: Bool) async {
@@ -956,7 +972,7 @@ final class DemoModel {
         let mathModel = currentModelURL?.lastPathComponent.contains("sft27") == true
         do {
             for try await event in engine.generate(GenerationRequest(
-                messages: requestMessages(multi: multi),
+                messages: requestMessages(multi: multi, usesTools: usesTools),
                 maxTokens: 256, temperature: mathModel ? 0.2 : 0.7,
                 speed: Self.benchRequested ? .balanced : speedTier,
                 tools: multi ? ["dispatch_to_worker"] : (mathModel ? ["math_eval"] : (usesTools ? ["add_calendar_event"] : nil)))) {
