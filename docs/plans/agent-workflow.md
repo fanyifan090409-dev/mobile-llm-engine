@@ -71,7 +71,7 @@ Final report: commit + tests + files + risks
 
 | Worktree | Branch | Packet | 状态 |
 |---|---|---|---|
-| `90ee-math` | `research/math-grading` | 011 rubric 审计 → 012 OCR/证据 → 013 manual claim → 014 双评 | 011 已出报告，待 leader 复核 |
+| `90ee-math` | `research/math-grading` | 011 rubric 审计 → 012 OCR/证据 → 013 manual claim → 014 双评 | 011–014 已完成；013/014 只读，未改分数；014 是机器-人工校准，不是双盲双评 |
 | `90ee-runtime` | `feat/chat-runtime` | 003 chat system → 004 默认/快速档 → 005 KV/prefix → 006 ngram → 007 策略 | 003/004 执行中 |
 | `90ee-spec-audit` | `research/spec-audit` | 投机解码 + 贪心解码跨版本审计 → 优化 tickets | docs-only 执行中 |
 | 主工作区 | `main` | baseline + 合并 + 最终门禁 | baseline 已提交，AIY 未提交保留 |
