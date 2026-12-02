@@ -9,14 +9,24 @@ struct ThermalSchedulerTests {
                         charging: Bool = false,
                         lowPower: Bool = false,
                         battery: Double = -1,
-                        memory: Int = 0) -> SchedulingSignal {
+                        memory: Int = 0,
+                        modelGB: Double = 0.55,
+                        tools: Bool = false,
+                        grammar: Bool = false,
+                        expected: Int = 0,
+                        acceptance: Double = -1) -> SchedulingSignal {
         SchedulingSignal(tokensPerSecond: tps,
                          tokensPerSecondLong: tps,
                          thermal: thermal,
                          charging: charging,
                          lowPowerMode: lowPower,
                          batteryLevel: battery,
-                         availableMemoryMB: memory)
+                         availableMemoryMB: memory,
+                         usesTools: tools,
+                         usesGrammar: grammar,
+                         expectedOutputTokens: expected,
+                         acceptanceRate: acceptance,
+                         modelWeightGB: modelGB)
     }
 
     @Test("初始无历史：cool / large / spec on / 不 cap")
@@ -119,5 +129,47 @@ struct ThermalSchedulerTests {
         scheduler.reset()
         let decision = scheduler.decide(signal: signal(0))
         #expect(decision.mode == .cool)
+    }
+
+    @Test("007：0.6B cool 才开 ngram，1.7B/工具/grammar/短答关闭")
+    func speculationPolicyMatrix() {
+        let scheduler = ThermalScheduler()
+        let small = scheduler.decide(signal: signal(70))
+        #expect(small.speculation.mode == .ngram)
+        #expect(small.speculation.maxDraft == 8)
+
+        let large = ThermalScheduler().decide(signal: signal(70, modelGB: 1.47))
+        #expect(large.speculation.mode == .off)
+        #expect(large.speculation.reason.contains("模型权重"))
+
+        let tool = ThermalScheduler().decide(signal: signal(70, tools: true))
+        #expect(tool.speculation.mode == .off)
+        let grammar = ThermalScheduler().decide(signal: signal(70, grammar: true))
+        #expect(grammar.speculation.mode == .off)
+        let short = ThermalScheduler().decide(signal: signal(70, expected: 64))
+        #expect(short.speculation.mode == .off)
+    }
+
+    @Test("007：热/内存/低电关闭，接受率低时降 maxDraft")
+    func speculationConstraints() {
+        #expect(ThermalScheduler().decide(signal: signal(70, thermal: .serious)).speculation.mode == .off)
+        #expect(ThermalScheduler().decide(signal: signal(70, memory: 500)).speculation.mode == .off)
+        #expect(ThermalScheduler().decide(signal: signal(70, lowPower: true)).speculation.mode == .off)
+        let lowAccept = ThermalScheduler().decide(signal: signal(70, acceptance: 0.2))
+        #expect(lowAccept.speculation.mode == .ngram)
+        #expect(lowAccept.speculation.maxDraft == 4)
+    }
+
+    @Test("007：连续 50 轮低接受率自动降级")
+    func lowAcceptanceAutoOff() {
+        let scheduler = ThermalScheduler()
+        for _ in 0..<49 {
+            scheduler.recordSpeculation(accepted: 1, proposed: 8)
+        }
+        #expect(scheduler.decide(signal: signal(70)).speculation.mode == .ngram)
+        scheduler.recordSpeculation(accepted: 1, proposed: 8)
+        let disabled = scheduler.decide(signal: signal(70))
+        #expect(disabled.speculation.mode == .off)
+        #expect(disabled.speculation.reason.contains("50"))
     }
 }

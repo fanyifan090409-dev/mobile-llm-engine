@@ -65,6 +65,20 @@ public enum TaskKind: String, Sendable {
     case explanation
 }
 
+public struct SpeculationDecision: Equatable, Sendable {
+    public var mode: SpeculationMode
+    public var maxDraft: Int
+    public var reason: String
+
+    public var enabled: Bool { mode != .off }
+
+    public init(mode: SpeculationMode, maxDraft: Int = 0, reason: String) {
+        self.mode = mode
+        self.maxDraft = maxDraft
+        self.reason = reason
+    }
+}
+
 public struct SchedulingSignal: Sendable {
     /// 最近一轮解码速度（0 = 未知）
     public var tokensPerSecond: Double
@@ -80,6 +94,12 @@ public struct SchedulingSignal: Sendable {
     /// 0 = 未知
     public var availableMemoryMB: Int
     public var taskKind: TaskKind
+    /// 007：任务特征与模型/历史接受率
+    public var usesTools: Bool
+    public var usesGrammar: Bool
+    public var expectedOutputTokens: Int
+    public var acceptanceRate: Double
+    public var modelWeightGB: Double
 
     public init(tokensPerSecond: Double = 0,
                 tokensPerSecondLong: Double = 0,
@@ -89,7 +109,12 @@ public struct SchedulingSignal: Sendable {
                 lowPowerMode: Bool = false,
                 batteryLevel: Double = -1,
                 availableMemoryMB: Int = 0,
-                taskKind: TaskKind = .finalAnswer) {
+                taskKind: TaskKind = .finalAnswer,
+                usesTools: Bool = false,
+                usesGrammar: Bool = false,
+                expectedOutputTokens: Int = 0,
+                acceptanceRate: Double = -1,
+                modelWeightGB: Double = 0) {
         self.tokensPerSecond = tokensPerSecond
         self.tokensPerSecondLong = tokensPerSecondLong
         self.latencyP90 = latencyP90
@@ -99,6 +124,11 @@ public struct SchedulingSignal: Sendable {
         self.batteryLevel = batteryLevel
         self.availableMemoryMB = availableMemoryMB
         self.taskKind = taskKind
+        self.usesTools = usesTools
+        self.usesGrammar = usesGrammar
+        self.expectedOutputTokens = expectedOutputTokens
+        self.acceptanceRate = acceptanceRate
+        self.modelWeightGB = modelWeightGB
     }
 }
 
@@ -106,6 +136,8 @@ public struct SchedulingDecision: Equatable, Sendable {
     public var mode: SchedulerMode
     public var model: ModelChoice
     public var specDecode: Bool
+    /// 007：投机策略（off/ngram + 自适应 n_max + 可解释原因）
+    public var speculation: SpeculationDecision
     /// nil = 不额外限制；执行侧与题目自身 maxTokens 取 min
     public var maxTokensCap: Int?
     /// 下一题前的主动让热时间；v0 只有 hot/critical 非零
@@ -115,12 +147,15 @@ public struct SchedulingDecision: Equatable, Sendable {
     public init(mode: SchedulerMode,
                 model: ModelChoice,
                 specDecode: Bool,
+                speculation: SpeculationDecision? = nil,
                 maxTokensCap: Int?,
                 delayBeforeNext: TimeInterval,
                 reason: String) {
         self.mode = mode
         self.model = model
         self.specDecode = specDecode
+        self.speculation = speculation ?? SpeculationDecision(
+            mode: specDecode ? .ngram : .off, reason: specDecode ? "legacy spec flag" : "legacy off")
         self.maxTokensCap = maxTokensCap
         self.delayBeforeNext = delayBeforeNext
         self.reason = reason
@@ -161,6 +196,8 @@ public final class ThermalScheduler {
     private let config: SchedulerConfig
     private var lowStreak = 0
     private var highSince: Date?
+    private var specLowStreak = 0
+    private var specAutoDisabled = false
 
     public init(config: SchedulerConfig = SchedulerConfig()) {
         self.config = config
@@ -170,6 +207,20 @@ public final class ThermalScheduler {
         mode = .cool
         lowStreak = 0
         highSince = nil
+        specLowStreak = 0
+        specAutoDisabled = false
+    }
+
+    /// 007：每次投机请求结束后回报 accepted/proposed；连续 50 轮接受率 <25% 自动降级。
+    public func recordSpeculation(accepted: Int, proposed: Int) {
+        guard proposed > 0 else { return }
+        let rate = Double(accepted) / Double(proposed)
+        if rate < 0.25 {
+            specLowStreak += 1
+            if specLowStreak >= 50 { specAutoDisabled = true }
+        } else {
+            specLowStreak = 0
+        }
     }
 
     /// 每个题/步骤边界调用一次；执行侧不要在 token 中间切模型（KV/加载代价）。
@@ -240,7 +291,42 @@ public final class ThermalScheduler {
         }
 
         mode = max(hardFloor, candidate)
-        return decision(for: mode, reasons: reasons)
+        let spec = speculationDecision(signal: signal, mode: mode)
+        return decision(for: mode, spec: spec, reasons: reasons)
+    }
+
+    private func speculationDecision(signal: SchedulingSignal, mode: SchedulerMode) -> SpeculationDecision {
+        if specAutoDisabled {
+            return SpeculationDecision(mode: .off, reason: "连续 50 轮接受率<25%，自动降级")
+        }
+        if signal.usesTools {
+            return SpeculationDecision(mode: .off, reason: "tool_call 禁用投机")
+        }
+        if signal.usesGrammar {
+            return SpeculationDecision(mode: .off, reason: "JSON/grammar 禁用投机")
+        }
+        if signal.expectedOutputTokens > 0 && signal.expectedOutputTokens < 100 {
+            return SpeculationDecision(mode: .off, reason: "预计输出<100 token")
+        }
+        if signal.thermal >= .serious {
+            return SpeculationDecision(mode: .off, reason: "thermal=\(signal.thermal)")
+        }
+        if signal.lowPowerMode {
+            return SpeculationDecision(mode: .off, reason: "低电量模式")
+        }
+        if signal.availableMemoryMB > 0 && signal.availableMemoryMB < 800 {
+            return SpeculationDecision(mode: .off, reason: "可用内存<800MB")
+        }
+        if mode != .cool {
+            return SpeculationDecision(mode: .off, reason: "调度模式=\(mode.rawValue)")
+        }
+        // 006 实测：1.7B 负收益；只对 0.6B 级权重开放，未知权重保守关闭
+        guard signal.modelWeightGB > 0 && signal.modelWeightGB <= 1.0 else {
+            return SpeculationDecision(mode: .off, reason: "模型权重不适用（\(String(format: "%.2f", signal.modelWeightGB))GB）")
+        }
+        let maxDraft = signal.acceptanceRate >= 0 && signal.acceptanceRate < 0.4 ? 4 : 8
+        return SpeculationDecision(mode: .ngram, maxDraft: maxDraft,
+                                   reason: "0.6B+cool，接受率\(signal.acceptanceRate < 0 ? "unknown" : String(format: "%.0f%%", signal.acceptanceRate * 100))")
     }
 
     private func canUpgrade(signal: SchedulingSignal, hardFloor: SchedulerMode) -> Bool {
@@ -270,20 +356,25 @@ public final class ThermalScheduler {
         }
     }
 
-    private func decision(for mode: SchedulerMode, reasons: [String]) -> SchedulingDecision {
+    private func decision(for mode: SchedulerMode, spec: SpeculationDecision,
+                          reasons: [String]) -> SchedulingDecision {
         let reason = reasons.isEmpty ? "stable" : reasons.joined(separator: "; ")
         switch mode {
         case .cool:
-            return SchedulingDecision(mode: .cool, model: .large, specDecode: true,
+            return SchedulingDecision(mode: .cool, model: .large, specDecode: spec.enabled,
+                                      speculation: spec,
                                       maxTokensCap: nil, delayBeforeNext: 0, reason: reason)
         case .warm:
             return SchedulingDecision(mode: .warm, model: .medium, specDecode: false,
+                                      speculation: spec,
                                       maxTokensCap: 384, delayBeforeNext: 0, reason: reason)
         case .hot:
             return SchedulingDecision(mode: .hot, model: .small, specDecode: false,
+                                      speculation: spec,
                                       maxTokensCap: 256, delayBeforeNext: 0.8, reason: reason)
         case .critical:
             return SchedulingDecision(mode: .critical, model: .small, specDecode: false,
+                                      speculation: spec,
                                       maxTokensCap: 128, delayBeforeNext: 2.0, reason: reason)
         }
     }

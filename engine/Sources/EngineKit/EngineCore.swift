@@ -202,7 +202,8 @@ public final class EngineCore: LocalEngine {
                 && req.grammar == nil && !toolMode
             if useNgram {
                 let result = try runNgramLoop(prompt: prompt, model: model, ctx: ctx,
-                                              maxTokens: req.maxTokens, cont: cont)
+                                              maxTokens: req.maxTokens,
+                                              maxDraft: req.speculationMaxDraft, cont: cont)
                 let stats = TokenEvent.Stats(
                     tokensPerSecond: Double(result.generated) / max(result.seconds, 0.001),
                     peakMemoryMB: Self.peakRSSMB(),
@@ -298,8 +299,10 @@ public final class EngineCore: LocalEngine {
 
     private func runNgramLoop(
         prompt: [llama_token], model: ModelHandle, ctx: ContextHandle,
-        maxTokens: Int, cont: AsyncThrowingStream<TokenEvent, Error>.Continuation
+        maxTokens: Int, maxDraft: Int,
+        cont: AsyncThrowingStream<TokenEvent, Error>.Continuation
     ) throws -> NgramResult {
+        let draftLimit = max(1, min(maxDraft, NgramDrafter.maxDraft))
         let started = DispatchTime.now()
         var history = prompt
         var generatedTokens: [llama_token] = []
@@ -321,7 +324,8 @@ public final class EngineCore: LocalEngine {
 
             let historyBefore = history
             history.append(token)
-            let draft = NgramDrafter.draft(history: historyBefore, sampled: token)
+            let draft = NgramDrafter.draft(history: historyBefore, sampled: token,
+                                           ngramSize: NgramDrafter.ngramSize, maxDraft: draftLimit)
             if draft.isEmpty {
                 try ctx.decode(tokens: [token])
                 pendingIndex = nil

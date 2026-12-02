@@ -17,12 +17,15 @@ public struct GenerationRequest {
     public let deterministicSlots: Bool
     /// 006：默认关闭；只在贪心、无 grammar、无工具时启用 ngram 自投机
     public let speculation: SpeculationMode
+    /// 007：策略层给的自适应 draft 上限（默认 8）
+    public let speculationMaxDraft: Int
 
     public init(messages: [Message], maxTokens: Int, temperature: Double,
                 speed: SpeedTier = .balanced, tools: [String]? = nil,
                 grammar: String? = nil,
                 deterministicSlots: Bool = SlotResolver.isEnabled,
-                speculation: SpeculationMode = .off) {
+                speculation: SpeculationMode = .off,
+                speculationMaxDraft: Int = 8) {
         self.messages = messages
         self.maxTokens = maxTokens
         self.temperature = temperature
@@ -31,5 +34,6 @@ public struct GenerationRequest {
         self.grammar = grammar
         self.deterministicSlots = deterministicSlots
         self.speculation = speculation
+        self.speculationMaxDraft = speculationMaxDraft
     }
 }

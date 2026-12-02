@@ -1333,6 +1333,7 @@ final class DemoModel {
         let scheduler = config.scheduler == true ? ThermalScheduler() : nil
         var recentTPS: [Double] = []
         var lastDecodeTPS = 0.0
+        var lastAcceptance = -1.0
         var ok = 0
         var consecutiveFailures = 0
         // 干净基线门：等拔线 + thermal nominal（最多 180s），避免“拔线慢了”污染起始条件
@@ -1365,6 +1366,10 @@ final class DemoModel {
             // 调度信号来自上一题结果 + 当前系统状态；第一题 tpsLong=0，保持 cool。
             let thermalLevel = ThermalLevel(rawValue: ProcessInfo.processInfo.thermalState.rawValue) ?? .nominal
             let tpsLong = recentTPS.isEmpty ? 0 : recentTPS.sorted()[recentTPS.count / 2]
+            let modelBytes = currentModelURL.flatMap {
+                try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            } ?? 0
+            let modelGB = Double(modelBytes) / 1_000_000_000
             let signal = SchedulingSignal(
                 tokensPerSecond: lastDecodeTPS,
                 tokensPerSecondLong: tpsLong,
@@ -1373,14 +1378,19 @@ final class DemoModel {
                 lowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled,
                 batteryLevel: Double(UIDevice.current.batteryLevel),
                 availableMemoryMB: Int(os_proc_available_memory() / 1_000_000),
-                taskKind: task.mode == "grade" ? .verification : .finalAnswer)
+                taskKind: task.mode == "grade" ? .verification : .finalAnswer,
+                usesTools: false,
+                usesGrammar: task.grammar != nil,
+                expectedOutputTokens: task.maxTokens ?? config.maxTokens ?? 512,
+                acceptanceRate: lastAcceptance,
+                modelWeightGB: modelGB)
             let decision = scheduler?.decide(signal: signal) ?? SchedulingDecision(
                 mode: .cool, model: .large, specDecode: config.spec == true,
                 maxTokensCap: nil, delayBeforeNext: 0, reason: "scheduler off")
             if scheduler != nil {
                 // v0 真正执行模型/cap/delay；specDecode 只写 CSV，不改变引擎，避免“记录成已启用”。
                 _ = await switchGradeModel(to: decision.model)
-                log.log("SCHED 题 \(idx + 1)：\(decision.mode.rawValue)/\(decision.model.rawValue)，cap=\(decision.maxTokensCap.map(String.init) ?? "none")，reason=\(decision.reason)")
+                log.log("SCHED 题 \(idx + 1)：\(decision.mode.rawValue)/\(decision.model.rawValue)，cap=\(decision.maxTokensCap.map(String.init) ?? "none")，spec=\(decision.speculation.mode.rawValue)（\(decision.speculation.reason)），reason=\(decision.reason)")
             }
             // 手动 delay 与调度器主动让热取较大者，避免叠加
             let delay = max(Double(config.delayMs ?? 0) / 1000.0, decision.delayBeforeNext)
@@ -1394,6 +1404,7 @@ final class DemoModel {
             var output = ""
             var tokens = 0
             var decode = 0.0, prefill = 0.0, peak = 0
+            var draftProposed = 0, draftAccepted = 0
             var status = "ok"
             do {
                 for try await event in engine.generate(GenerationRequest(
@@ -1402,7 +1413,12 @@ final class DemoModel {
                     temperature: config.temperature ?? 0.0,
                     speed: .balanced,
                     tools: nil,
-                    grammar: task.grammar)) {
+                    grammar: task.grammar,
+                    speculation: scheduler == nil
+                        ? (config.spec == true ? .ngram : .off)
+                        : decision.speculation.mode,
+                    speculationMaxDraft: decision.speculation.maxDraft > 0
+                        ? decision.speculation.maxDraft : 8)) {
                     switch event {
                     case .token(let t):
                         output += t
@@ -1411,6 +1427,8 @@ final class DemoModel {
                         decode = s.tokensPerSecond
                         prefill = s.promptTokensPerSecond
                         peak = s.peakMemoryMB
+                        draftProposed = s.draftProposed
+                        draftAccepted = s.draftAccepted
                     default:
                         break
                     }
@@ -1431,9 +1449,13 @@ final class DemoModel {
                 recentTPS.append(decode)
                 if recentTPS.count > 5 { recentTPS.removeFirst() }
             }
+            if draftProposed > 0 {
+                lastAcceptance = Double(draftAccepted) / Double(draftProposed)
+                scheduler?.recordSpeculation(accepted: draftAccepted, proposed: draftProposed)
+            }
             let schedMode = scheduler == nil ? "fixed" : decision.mode.rawValue
             let schedModel = scheduler == nil ? "fixed" : decision.model.rawValue
-            let schedSpec = scheduler == nil ? (config.spec == true ? "1" : "0") : (decision.specDecode ? "1" : "0")
+            let schedSpec = scheduler == nil ? (config.spec == true ? "1" : "0") : (decision.speculation.enabled ? "1" : "0")
             let schedCap = scheduler == nil ? "" : (decision.maxTokensCap.map(String.init) ?? "")
             let row = [
                 "\(ms)", Self.csvEscape(config.expId), Self.csvEscape(config.policy),
