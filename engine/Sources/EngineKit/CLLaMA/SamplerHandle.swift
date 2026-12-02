@@ -48,6 +48,16 @@ internal final class SamplerHandle {
         llama_sampler_sample(sampler, ctx.ctx, -1)
     }
 
+    // 006：对 batch 的第 idx 个 logits 采样
+    func sample(_ ctx: ContextHandle, at index: Int32) -> llama_token {
+        llama_sampler_sample(sampler, ctx.ctx, index)
+    }
+
+    // 006：把已接受的历史 token 喂给 penalties 链，重建一轮 sampler 状态
+    func accept(_ token: llama_token) {
+        llama_sampler_accept(sampler, token)
+    }
+
     deinit {
         llama_sampler_free(sampler)
     }

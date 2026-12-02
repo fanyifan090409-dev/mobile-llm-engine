@@ -42,6 +42,33 @@ internal final class ContextHandle {
         llama_get_logits_ith(ctx, -1)
     }
 
+    // 下一个可写的 KV 位置（序列 0）
+    var nextPosition: Int32 {
+        llama_memory_seq_pos_max(memory, 0) + 1
+    }
+
+    // 006：一次 decode 多个 draft，并为每个位置保留 logits；用于投机验证。
+    func decodeBatch(tokens: [llama_token], startPosition: Int32) throws {
+        guard !tokens.isEmpty else { return }
+        var batch = llama_batch_init(Int32(tokens.count), 0, 1)
+        defer { llama_batch_free(batch) }
+        batch.n_tokens = Int32(tokens.count)
+        for (i, token) in tokens.enumerated() {
+            batch.token[i] = token
+            batch.pos[i] = startPosition + Int32(i)
+            batch.n_seq_id[i] = 1
+            batch.seq_id[i]![0] = 0
+            batch.logits[i] = 1
+        }
+        let rc = llama_decode(ctx, batch)
+        guard rc == 0 else { throw CLLaMAError.decodeFailed(rc) }
+    }
+
+    // 006：第 i 个 batch 位置的 logits
+    func logits(at index: Int32) -> UnsafeMutablePointer<Float>? {
+        llama_get_logits_ith(ctx, index)
+    }
+
     // 清空 KV：新一轮对话/卸载前释放上下文内存
     func clearMemory() {
         llama_memory_clear(memory, true)

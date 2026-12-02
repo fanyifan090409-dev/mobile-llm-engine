@@ -521,6 +521,9 @@ final class DemoModel {
         PrefixCache.isEnabled = !FileManager.default.fileExists(
             atPath: docsForFlags.appendingPathComponent("prefix-cache.off").path)
         log.log("KV 前缀复用：\(PrefixCache.isEnabled ? "on" : "off")")
+        SpeculationSettings.isEnabled = FileManager.default.fileExists(
+            atPath: docsForFlags.appendingPathComponent("speculation.on").path)
+        log.log("ngram 投机：\(SpeculationSettings.isEnabled ? "on（仅贪心/无工具/无 grammar）" : "off")")
         // llama.cpp 内部日志（load 时打印 EOG token 列表等）转发进壳日志——真机排障唯一通道
         CLLaMABackend.logHook = { line in
             DispatchQueue.main.async { AppLog.shared.log("llama: \(line)") }
@@ -1035,7 +1038,8 @@ final class DemoModel {
                 messages: requestMessages(multi: multi, usesTools: usesTools),
                 maxTokens: 256, temperature: mathModel ? 0.2 : 0.7,
                 speed: Self.benchRequested ? .balanced : speedTier,
-                tools: multi ? ["dispatch_to_worker"] : (mathModel ? ["math_eval"] : (usesTools ? ["add_calendar_event"] : nil)))) {
+                tools: multi ? ["dispatch_to_worker"] : (mathModel ? ["math_eval"] : (usesTools ? ["add_calendar_event"] : nil)),
+                speculation: SpeculationSettings.isEnabled ? .ngram : .off)) {
                 switch event {
                 case .token(let t):
                     if !sawToken {
@@ -1089,10 +1093,12 @@ final class DemoModel {
                 case .stats(let s):
                     messages[idx].statsLine = String(format: "解码 %.1f tok/s · 峰值内存 %d MB",
                                                      s.tokensPerSecond, s.peakMemoryMB)
-                    log.log(String(format: "统计：解码 %.1f tok/s | 预填充 %.1f tok/s | prefix %@ %d tok | prefill %d tok/%.1fms | 峰值内存 %d MB",
+                    log.log(String(format: "统计：解码 %.1f tok/s | 预填充 %.1f tok/s | prefix %@ %d tok | prefill %d tok/%.1fms | spec %@ %d/%d | 峰值内存 %d MB",
                                    s.tokensPerSecond, s.promptTokensPerSecond,
                                    s.prefixHit ? "hit" : "miss", s.cachedPrefixTokens,
-                                   s.prefillTokens, s.prefillMilliseconds, s.peakMemoryMB))
+                                   s.prefillTokens, s.prefillMilliseconds,
+                                   s.speculation, s.draftAccepted, s.draftProposed,
+                                   s.peakMemoryMB))
                 }
             }
             // 流结束收尾：把真实终态钉进界面，避免步骤状态悬空

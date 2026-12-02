@@ -1,4 +1,9 @@
 // 生成请求：速度档四档全支持（M1 映射线程数；ngl/投机解码映射 M3 热控再做）
+public enum SpeculationMode: String, Sendable {
+    case off
+    case ngram
+}
+
 public struct GenerationRequest {
     public let messages: [Message]
     public let maxTokens: Int
@@ -10,11 +15,14 @@ public struct GenerationRequest {
     public let grammar: String?
     /// 确定性槽位修复开关（日历/提醒的日期时刻由程序算）；默认跟随全局开关
     public let deterministicSlots: Bool
+    /// 006：默认关闭；只在贪心、无 grammar、无工具时启用 ngram 自投机
+    public let speculation: SpeculationMode
 
     public init(messages: [Message], maxTokens: Int, temperature: Double,
                 speed: SpeedTier = .balanced, tools: [String]? = nil,
                 grammar: String? = nil,
-                deterministicSlots: Bool = SlotResolver.isEnabled) {
+                deterministicSlots: Bool = SlotResolver.isEnabled,
+                speculation: SpeculationMode = .off) {
         self.messages = messages
         self.maxTokens = maxTokens
         self.temperature = temperature
@@ -22,5 +30,6 @@ public struct GenerationRequest {
         self.tools = tools
         self.grammar = grammar
         self.deterministicSlots = deterministicSlots
+        self.speculation = speculation
     }
 }

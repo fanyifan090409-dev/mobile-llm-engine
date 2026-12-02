@@ -12,10 +12,14 @@ public enum TokenEvent {
         public let prefillTokens: Int             // 本次实际 prefill 的 token 数
         public let cachedPrefixTokens: Int        // 命中/写入的前缀 token 数
         public let prefillMilliseconds: Double    // 本次 prefill 墙钟耗时
+        public let draftProposed: Int              // 006：ngram 提出的 draft token 数
+        public let draftAccepted: Int              // 006：被贪心验证接受的 draft token 数
+        public let speculation: String             // off / ngram
 
         public init(tokensPerSecond: Double, peakMemoryMB: Int, promptTokensPerSecond: Double,
                     prefixHit: Bool = false, prefillTokens: Int = 0, cachedPrefixTokens: Int = 0,
-                    prefillMilliseconds: Double = 0) {
+                    prefillMilliseconds: Double = 0, draftProposed: Int = 0,
+                    draftAccepted: Int = 0, speculation: String = "off") {
             self.tokensPerSecond = tokensPerSecond
             self.peakMemoryMB = peakMemoryMB
             self.promptTokensPerSecond = promptTokensPerSecond
@@ -23,6 +27,9 @@ public enum TokenEvent {
             self.prefillTokens = prefillTokens
             self.cachedPrefixTokens = cachedPrefixTokens
             self.prefillMilliseconds = prefillMilliseconds
+            self.draftProposed = draftProposed
+            self.draftAccepted = draftAccepted
+            self.speculation = speculation
         }
     }
 }

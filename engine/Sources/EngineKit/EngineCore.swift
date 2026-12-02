@@ -198,6 +198,27 @@ public final class EngineCore: LocalEngine {
 
             // 自回归循环：采样 → 吐字 → 单 token decode；
             // 工具模式下累积文本命中 </tool_call> 即暂停解码，执行工具并把结果回填进上下文续跑
+            let useNgram = req.speculation == .ngram && req.temperature <= 0
+                && req.grammar == nil && !toolMode
+            if useNgram {
+                let result = try runNgramLoop(prompt: prompt, model: model, ctx: ctx,
+                                              maxTokens: req.maxTokens, cont: cont)
+                let stats = TokenEvent.Stats(
+                    tokensPerSecond: Double(result.generated) / max(result.seconds, 0.001),
+                    peakMemoryMB: Self.peakRSSMB(),
+                    promptTokensPerSecond: ppTs,
+                    prefixHit: prefixHit,
+                    prefillTokens: prefillTokens,
+                    cachedPrefixTokens: cachedPrefixCount,
+                    prefillMilliseconds: ppSeconds * 1000,
+                    draftProposed: result.proposed,
+                    draftAccepted: result.accepted,
+                    speculation: "ngram"
+                )
+                cont.yield(.stats(stats))
+                cont.finish()
+                return
+            }
             let genStart = DispatchTime.now()
             var generated = 0
             var accumulated = ""        // 本段（一轮）累积文本，工具调用检测窗口
@@ -262,6 +283,79 @@ public final class EngineCore: LocalEngine {
         } catch {
             cont.finish(throwing: error)
         }
+    }
+
+    /// 桥接工具循环：ToolLoop.process 是 async，但本方法运行在 generation 串行队列上，
+    /// 直接 await 会让队列闭包提前返回（后续 C 调用可能撞上 unload 释放的野指针）。
+    /// 用信号量把队列线程钉到工具执行完成——工具执行（含确认弹窗等待）期间队列本就无事可做，
+    /// 阻塞可接受；unload 的 queue.sync 会自然等在这里，不会抢跑释放。
+    private struct NgramResult {
+        let generated: Int
+        let proposed: Int
+        let accepted: Int
+        let seconds: Double
+    }
+
+    private func runNgramLoop(
+        prompt: [llama_token], model: ModelHandle, ctx: ContextHandle,
+        maxTokens: Int, cont: AsyncThrowingStream<TokenEvent, Error>.Continuation
+    ) throws -> NgramResult {
+        let started = DispatchTime.now()
+        var history = prompt
+        var generatedTokens: [llama_token] = []
+        var generated = 0
+        var proposed = 0
+        var acceptedTotal = 0
+        var pendingIndex: Int32?
+
+        while generated < maxTokens {
+            // 每轮重建 sampler，并用最近 64 个已接受 token 还原 penalties；
+            // 这样 draft 验证失败时不会把未接受 token 留在采样状态里。
+            let sampler = try SamplerHandle.chain(vocab: ctx.vocab, temperature: 0, seed: 0)
+            for token in generatedTokens.suffix(64) { sampler.accept(token) }
+            let token = pendingIndex.map { sampler.sample(ctx, at: $0) } ?? sampler.sample(ctx)
+            if model.isEog(token) { break }
+            cont.yield(.token(model.piece(token)))
+            generated += 1
+            generatedTokens.append(token)
+
+            let historyBefore = history
+            history.append(token)
+            let draft = NgramDrafter.draft(history: historyBefore, sampled: token)
+            if draft.isEmpty {
+                try ctx.decode(tokens: [token])
+                pendingIndex = nil
+                continue
+            }
+
+            proposed += draft.count
+            let start = ctx.nextPosition
+            try ctx.decodeBatch(tokens: [token] + draft, startPosition: start)
+            var accepted = 0
+            for i in 0..<draft.count {
+                if sampler.sample(ctx, at: Int32(i)) != draft[i] { break }
+                accepted += 1
+            }
+            if accepted < draft.count {
+                // 保留 t0 + accepted 个 draft，丢掉被拒后缀；logits 仍可用
+                ctx.dropSuffix(from: start + 1 + Int32(accepted))
+            }
+            var stop = false
+            for i in 0..<accepted {
+                let draftToken = draft[i]
+                if model.isEog(draftToken) { stop = true; break }
+                cont.yield(.token(model.piece(draftToken)))
+                generated += 1
+                generatedTokens.append(draftToken)
+                history.append(draftToken)
+                if generated >= maxTokens { break }
+            }
+            acceptedTotal += accepted
+            pendingIndex = Int32(accepted)
+            if stop || generated >= maxTokens { break }
+        }
+        return NgramResult(generated: generated, proposed: proposed,
+                           accepted: acceptedTotal, seconds: Self.seconds(since: started))
     }
 
     /// 桥接工具循环：ToolLoop.process 是 async，但本方法运行在 generation 串行队列上，
