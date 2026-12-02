@@ -32,6 +32,7 @@ let targets: [Target] = [
             .linkedLibrary("ggml-metal", .when(platforms: [.macOS, .iOS])),
             // llama.cpp 是 C++ 实现；Metal/BLAS 后端依赖系统框架
             .linkedLibrary("c++", .when(platforms: [.macOS, .iOS])),
+            .linkedLibrary("sqlite3", .when(platforms: [.macOS, .iOS])),
             .linkedFramework("Metal", .when(platforms: [.macOS, .iOS])),
             .linkedFramework("Accelerate", .when(platforms: [.macOS, .iOS])),
             .linkedFramework("Foundation", .when(platforms: [.macOS, .iOS])),

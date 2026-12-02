@@ -109,6 +109,10 @@ final class DemoModel {
     var contextTokens: Int = DemoModel.savedContext
     var speedTier: SpeedTier = DemoModel.savedSpeed
     var chatTier: ChatTier = DemoModel.savedChatTier
+    var memoryEnabled: Bool = DemoModel.savedMemoryEnabled
+    var memoryFacts: [Fact] = []
+    var pendingMemoryProposal: MemoryProposal?
+    var showMemoryPanel = false
     var showContextPicker = false
     var showOnboarding = false
     var onboardingRunning = false
@@ -132,6 +136,9 @@ final class DemoModel {
         contextTokens = Self.savedContext
         speedTier = Self.savedSpeed
         chatTier = Self.savedChatTier
+        MemorySettings.isEnabled = memoryEnabled
+        factStore = try? FactStore(path: Self.memoryDBPath)
+        memoryFacts = factStore?.all() ?? []
     }
 
     // 模型档位：速度/权重来自 2026-11-03 iPhone 18 Pro Max 实测（docs/评测/真机跑分对比-17ProMax-vs-18ProMax-20261103.md）
@@ -247,6 +254,7 @@ final class DemoModel {
     }
 
     private var currentModelURL: URL?
+    private var factStore: FactStore?
 
     var currentModelFile: String? { currentModelURL?.lastPathComponent }
 
@@ -391,6 +399,15 @@ final class DemoModel {
     private static var savedChatTier: ChatTier {
         let raw = UserDefaults.standard.string(forKey: "chatTier") ?? ChatTier.quality.rawValue
         return ChatTier(rawValue: raw) ?? .quality
+    }
+
+    private static var savedMemoryEnabled: Bool {
+        UserDefaults.standard.object(forKey: "memoryEnabled") as? Bool ?? true
+    }
+
+    private static var memoryDBPath: String {
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("memory.sqlite").path
     }
 
     static func chatTierTitle(_ tier: ChatTier) -> String {
@@ -715,7 +732,7 @@ final class DemoModel {
         WorkerProfiles.leaderSystemPrompt + "\n" + DateHint.todayLine(for: now)
     }
 
-    private func requestMessages(multi: Bool, usesTools: Bool) -> [Message] {
+    private func requestMessages(multi: Bool, usesTools: Bool, memoryContext: String? = nil) -> [Message] {
         if multi {
             return [Message(role: "system", content: Self.multiModelSystem())] + history
         }
@@ -727,7 +744,10 @@ final class DemoModel {
             text: history.last(where: { $0.role == "user" })?.content ?? "",
             usesTools: usesTools)
         log.log("system 选择：\(kind)（\(file)）")
-        guard let system = ChatProfile.systemPrompt(for: kind) else { return history }
+        guard let base = ChatProfile.systemPrompt(for: kind) else { return history }
+        // 008：长期记忆只拼进 chat system，且只含本轮相关事实；没有命中就不注入
+        let system = [base, kind == .chat ? memoryContext : nil]
+            .compactMap { $0 }.joined(separator: "\n\n")
         return [Message(role: "system", content: system)] + history
     }
 
@@ -873,6 +893,49 @@ final class DemoModel {
         }
     }
 
+    // 008：只存显式事实；关闭开关只停止注入，不偷偷删除用户数据。
+    func setMemoryEnabled(_ enabled: Bool) {
+        memoryEnabled = enabled
+        MemorySettings.isEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "memoryEnabled")
+        log.log("长期记忆：\(enabled ? "on" : "off")")
+    }
+
+    func reloadMemory() {
+        memoryFacts = factStore?.all() ?? []
+    }
+
+    func confirmPendingMemory() {
+        guard let proposal = pendingMemoryProposal else { return }
+        do {
+            _ = try factStore?.insert(proposal.fact)
+            reloadMemory()
+            log.log("记忆已写入：\(proposal.fact.predicate)=\(proposal.fact.value)")
+        } catch {
+            log.log("记忆写入失败：\(error)")
+        }
+        pendingMemoryProposal = nil
+    }
+
+    func cancelPendingMemory() {
+        pendingMemoryProposal = nil
+    }
+
+    func deleteMemory(_ fact: Fact) {
+        do {
+            try factStore?.delete(id: fact.id)
+            reloadMemory()
+            log.log("记忆已删除：#\(fact.id) \(fact.value)")
+        } catch {
+            log.log("记忆删除失败：\(error)")
+        }
+    }
+
+    func memoryContext(for text: String) -> String? {
+        guard memoryEnabled else { return nil }
+        return MemoryContextBuilder.build(query: text, facts: memoryFacts)
+    }
+
     // 首启跑分：自动执行，结果页给出推荐配置
     func startBenchmark() {
         guard case .ready = phase, !onboardingRunning else { return }
@@ -973,6 +1036,14 @@ final class DemoModel {
         if safety.action == .sanitize {
             log.log("安全闸门：外部内容按数据处理（\(safety.summary)）")
         }
+        if !routed, let proposal = MemoryExtractor.proposal(from: text) {
+            pendingMemoryProposal = proposal
+            log.log("记忆候选：\(proposal.fact.predicate)=\(proposal.fact.value)（等待确认）")
+        }
+        let memoryPrompt = memoryContext(for: text)
+        if memoryPrompt != nil {
+            log.log("长期记忆：命中 \(memoryFacts.count) 条事实，注入 ≤200 字")
+        }
         // 快速档只接普通闲聊；工具/翻译/高风险/长文先升到 1.7B 再生成
         if !routed,
            currentModelURL?.lastPathComponent == ChatTierRouter.fastFile,
@@ -1019,12 +1090,14 @@ final class DemoModel {
             : nil
         messages.append(ChatMessage(role: .assistant, text: "", steps: steps, workflow: workflow))
         let idx = messages.count - 1
-        Task { await runGeneration(idx: idx, sendAt: sendAt, usesTools: usesTools) }
+        Task { await runGeneration(idx: idx, sendAt: sendAt, usesTools: usesTools,
+                                   memoryContext: memoryPrompt) }
     }
 
     // 步骤状态机由真实事件驱动：首 token → 步骤1 done；toolCall → 步骤2 done、步骤3 active；
     // 工具 executed → 步骤3 done。无工具轮次收尾时改写为两步语义（理解意图/组织回复）
-    private func runGeneration(idx: Int, sendAt: Date, usesTools: Bool = true) async {
+    private func runGeneration(idx: Int, sendAt: Date, usesTools: Bool = true,
+                               memoryContext: String? = nil) async {
         activeWorkflowIndex = messages.indices.contains(idx) && messages[idx].workflow != nil ? idx : nil
         defer { activeWorkflowIndex = nil }
         var full = ""
@@ -1035,7 +1108,8 @@ final class DemoModel {
         let mathModel = currentModelURL?.lastPathComponent.contains("sft27") == true
         do {
             for try await event in engine.generate(GenerationRequest(
-                messages: requestMessages(multi: multi, usesTools: usesTools),
+                messages: requestMessages(multi: multi, usesTools: usesTools,
+                                          memoryContext: memoryContext),
                 maxTokens: 256, temperature: mathModel ? 0.2 : 0.7,
                 speed: Self.benchRequested ? .balanced : speedTier,
                 tools: multi ? ["dispatch_to_worker"] : (mathModel ? ["math_eval"] : (usesTools ? ["add_calendar_event"] : nil)),
@@ -1746,6 +1820,18 @@ struct DemoChatView: View {
         .sensoryFeedback(.success, trigger: model.successCount)
         .sheet(isPresented: $model.showLog) { LogSheetView(log: log) }
         .sheet(isPresented: $model.showContextPicker) { ContextSheet(model: model) }
+        .sheet(isPresented: $model.showMemoryPanel) {
+            NavigationStack { MemoryPanelView(model: model) }
+        }
+        .alert("记住这条？", isPresented: Binding(
+            get: { model.pendingMemoryProposal != nil },
+            set: { if !$0 { model.cancelPendingMemory() } }
+        )) {
+            Button("记住") { model.confirmPendingMemory() }
+            Button("取消", role: .cancel) { model.cancelPendingMemory() }
+        } message: {
+            Text(model.pendingMemoryProposal?.confirmation ?? "")
+        }
         .sheet(isPresented: $showVoiceSheet) { voiceConfirmSheet }
         .sheet(isPresented: $showCalculator, onDismiss: { calcInitial = nil }) {
             NavigationStack { MathCalcView(initialExpression: calcInitial) }
@@ -2346,6 +2432,7 @@ struct ContextSheet: View {
                     VStack(spacing: 14) {
                         modelCard
                         chatTierCard
+                        memoryCard
                         multiModelCard
                         speedCard
                         contextCard
@@ -2459,6 +2546,42 @@ struct ContextSheet: View {
         }
         .padding(.vertical, 9)
         .contentShape(Rectangle())
+    }
+
+    private var memoryCard: some View {
+        card("长期记忆", footer: "只保存你明确说“记住…”的事实；不保存聊天原文，不上传。关闭后不再注入，已有事实可在面板删除。") {
+            Toggle(isOn: Binding(
+                get: { model.memoryEnabled },
+                set: { model.setMemoryEnabled($0) })) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("结构化记忆")
+                        .font(.subheadline.weight(.medium))
+                    Text("\(model.memoryFacts.count) 条事实 · 本地 SQLite")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(AppTheme.accent)
+            .padding(.vertical, 6)
+
+            SoftDivider()
+            Button {
+                model.showMemoryPanel = true
+                dismiss()
+            } label: {
+                HStack {
+                    Text("查看 / 删除记忆")
+                        .font(.subheadline)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private var multiModelCard: some View {
@@ -3299,5 +3422,60 @@ struct LogSheetView: View {
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
+    }
+}
+
+// ==================== 008 长期记忆面板 ====================
+
+struct MemoryPanelView: View {
+    @Bindable var model: DemoModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        List {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { model.memoryEnabled },
+                    set: { model.setMemoryEnabled($0) })) {
+                    Text("启用长期记忆")
+                }
+                .tint(AppTheme.accent)
+            } footer: {
+                Text("只保存明确说“记住…”的事实，不保存聊天原文，不上传。")
+            }
+
+            if model.memoryFacts.isEmpty {
+                Section {
+                    Text("还没有记忆事实。对助手说「记住我不吃辣」试试。")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section("已保存 \(model.memoryFacts.count) 条") {
+                    ForEach(model.memoryFacts) { fact in
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(fact.value)
+                                .font(.subheadline.weight(.medium))
+                            Text("\(fact.predicate) · 置信度 \(String(format: "%.2f", fact.confidence)) · \(fact.source)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        .swipeActions {
+                            Button("删除", role: .destructive) {
+                                model.deleteMemory(fact)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("长期记忆")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("完成") { dismiss() }
+            }
+        }
+        .onAppear { model.reloadMemory() }
     }
 }
