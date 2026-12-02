@@ -11,7 +11,7 @@ struct HarnessExpect: Codable, Equatable {
     var tool: String?               // 期望触发的工具；nil = 不应触发任何工具
     var titleContains: String?
     var locationContains: String?
-    var startDateRule: String?      // tomorrow / nextFriday / 2026-11-25（绝对日期）
+    var startDateRule: String?      // tomorrow / nextFriday / 2026-11-25（绝对日期）/ 11-25（下一次该月日）
     var startTime: String?          // HH:mm
     var replyContainsAny: [String]?
     var minReplyChars: Int?
@@ -131,7 +131,7 @@ enum DemoHarness {
             prompt: "帮我在手机日历里加一个事件：生日派对，时间11月25日晚上八点，地点家里，时长约一小时。",
             tools: "always",
             expect: HarnessExpect(tool: "add_calendar_event", titleContains: "生日",
-                                  locationContains: "家里", startDateRule: "2026-11-25", startTime: "20:00",
+                                  locationContains: "家里", startDateRule: "11-25", startTime: "20:00",
                                   endAfterStartMinutes: 30)),
         HarnessCase(
             id: "cal-tomorrow-2pm", category: "tool",
@@ -512,10 +512,23 @@ enum DemoHarness {
             day = cal.nextDate(after: cal.startOfDay(for: now), matching: comps,
                                matchingPolicy: .nextTime) ?? now
         default:
-            let fmt = DateFormatter()
-            fmt.dateFormat = "yyyy-MM-dd"
-            fmt.locale = Locale(identifier: "en_US_POSIX")
-            day = fmt.date(from: rule) ?? now
+            let md = rule.split(separator: "-").compactMap { Int($0) }
+            if md.count == 2 {
+                // 「11-25」= 下一次该月日；跨年后仍有效，避免夹具每年过期
+                var comps = DateComponents()
+                comps.year = cal.component(.year, from: now)
+                comps.month = md[0]
+                comps.day = md[1]
+                day = cal.date(from: comps) ?? now
+                if cal.startOfDay(for: day) < cal.startOfDay(for: now) {
+                    day = cal.date(byAdding: .year, value: 1, to: day) ?? day
+                }
+            } else {
+                let fmt = DateFormatter()
+                fmt.dateFormat = "yyyy-MM-dd"
+                fmt.locale = Locale(identifier: "en_US_POSIX")
+                day = fmt.date(from: rule) ?? now
+            }
         }
         var dc = cal.dateComponents([.year, .month, .day], from: day)
         dc.hour = hour
