@@ -108,6 +108,21 @@ def main() -> int:
         evidence = item.get("evidence", "")
         evidence_html = (f"<div class='evidence'>{esc(evidence)}</div>"
                          if evidence else "")
+        sources = item.get("evidence_sources") or []
+        if sources:
+            hits = "".join(
+                f"<div class='cand'>{esc(src.get('snippet'))} "
+                f"<span class='verdict'>· {esc(src.get('source'))} · {src.get('score')}</span></div>"
+                for src in sources)
+            evidence_html += f"""
+          <div class='reread'>
+            <div>
+              <div class='reread-label'>009 证据检索（只引用，不判分）</div>
+              {hits}
+            </div>
+          </div>"""
+        elif item.get("evidence_low"):
+            evidence_html += "<div class='evidence'>009 证据检索：无足够证据</div>"
         ecf = item.get("ecf") or {}
         ecf_html = ""
         if ecf.get("prerequisites"):
